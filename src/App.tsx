@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { useLiveQuery } from 'dexie-react-hooks';
 import {
   LayoutDashboard,
   PlusCircle,
@@ -9,7 +10,12 @@ import {
   EyeOff,
   Wifi,
   WifiOff,
+  Database,
 } from 'lucide-react';
+import { computeAccountBalances, db, seedInitialData } from './db/database';
+import { formatToman, getCurrentJalaliMonthRange, toPersianDigits } from './utils/format';
+import AccountsView from './components/AccountsView';
+import CategoriesView from './components/CategoriesView';
 
 type TabId = 'dashboard' | 'add' | 'inbox' | 'accounts' | 'settings';
 
@@ -25,6 +31,11 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<TabId>('dashboard');
   const [privacyMode, setPrivacyMode] = useState(false);
   const [isOnline, setIsOnline] = useState(navigator.onLine);
+  const [dbReady, setDbReady] = useState(false);
+
+  useEffect(() => {
+    seedInitialData().then(() => setDbReady(true));
+  }, []);
 
   useEffect(() => {
     const handleOnline = () => setIsOnline(true);
@@ -37,6 +48,39 @@ export default function App() {
       window.removeEventListener('offline', handleOffline);
     };
   }, []);
+
+  const accounts = useLiveQuery(() => db.accounts.toArray(), [], []);
+  const categories = useLiveQuery(() => db.categories.toArray(), [], []);
+  const transactions = useLiveQuery(() => db.transactions.toArray(), [], []);
+  const itemHistoryCount = useLiveQuery(() => db.itemHistory.count(), [], 0);
+
+  const monthRange = useMemo(() => getCurrentJalaliMonthRange(), []);
+
+  const balances = useMemo(
+    () => computeAccountBalances(accounts, transactions),
+    [accounts, transactions]
+  );
+
+  const summary = useMemo(() => {
+    const totalBalance = accounts
+      .filter((a) => !a.isArchived)
+      .reduce((sum, acc) => sum + (balances[acc.id] ?? acc.initialBalance), 0);
+
+    let monthIncome = 0;
+    let monthExpense = 0;
+    let pendingCount = 0;
+
+    for (const tx of transactions) {
+      if (tx.syncStatus === 'pending_delete') continue;
+      if (tx.status === 'pending') pendingCount += 1;
+      if (tx.date >= monthRange.start && tx.date <= monthRange.end) {
+        if (tx.type === 'income') monthIncome += tx.amount;
+        if (tx.type === 'expense') monthExpense += tx.amount;
+      }
+    }
+
+    return { totalBalance, monthIncome, monthExpense, pendingCount };
+  }, [accounts, balances, transactions, monthRange]);
 
   const currentTab = NAV_ITEMS.find((item) => item.id === activeTab)!;
 
@@ -55,18 +99,26 @@ export default function App() {
         <nav className="flex-1 space-y-1">
           {NAV_ITEMS.map(({ id, label, icon: Icon }) => {
             const active = activeTab === id;
+            const showBadge = id === 'inbox' && summary.pendingCount > 0;
             return (
               <button
                 key={id}
                 onClick={() => setActiveTab(id)}
-                className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition-colors cursor-pointer ${
+                className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-sm font-medium transition-colors cursor-pointer ${
                   active
                     ? 'bg-emerald-500 text-white shadow-sm'
                     : 'text-slate-300 hover:bg-slate-800 hover:text-white'
                 }`}
               >
-                <Icon className="w-5 h-5" />
-                <span>{label}</span>
+                <span className="flex items-center gap-3">
+                  <Icon className="w-5 h-5" />
+                  <span>{label}</span>
+                </span>
+                {showBadge && (
+                  <span className="px-2 py-0.5 text-xs rounded-full bg-amber-400 text-slate-950 font-bold">
+                    {toPersianDigits(summary.pendingCount)}
+                  </span>
+                )}
               </button>
             );
           })}
@@ -86,7 +138,7 @@ export default function App() {
               </>
             )}
           </span>
-          <span>نسخه ۰.۱</span>
+          <span>فاز ۲</span>
         </div>
       </aside>
 
@@ -96,15 +148,18 @@ export default function App() {
         <header className="sticky top-0 z-10 bg-white/90 backdrop-blur border-b border-slate-200 px-4 py-3 flex items-center justify-between">
           <div className="flex items-center gap-2.5">
             <img src="/icon.svg" alt="حساب‌یار" className="w-7 h-7 rounded-lg md:hidden" />
-            <h2 className="font-bold text-lg text-slate-800">{currentTab.label}</h2>
+            <div>
+              <h2 className="font-bold text-lg text-slate-800 leading-tight">{currentTab.label}</h2>
+              {activeTab === 'dashboard' && (
+                <p className="text-[11px] text-slate-500">{monthRange.label}</p>
+              )}
+            </div>
           </div>
 
           <div className="flex items-center gap-2">
             <span
               className={`md:hidden inline-flex items-center gap-1 text-xs px-2 py-1 rounded-full ${
-                isOnline
-                  ? 'bg-emerald-50 text-emerald-700'
-                  : 'bg-amber-50 text-amber-700'
+                isOnline ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700'
               }`}
             >
               {isOnline ? <Wifi className="w-3.5 h-3.5" /> : <WifiOff className="w-3.5 h-3.5" />}
@@ -124,51 +179,99 @@ export default function App() {
           </div>
         </header>
 
-        {/* Page Content Placeholder (Phase 1) */}
+        {/* Page Content */}
         <main className="flex-1 p-4 md:p-6 max-w-5xl w-full mx-auto space-y-6">
-          <section className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-            <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs">
-              <p className="text-xs text-slate-500 mb-1">موجودی کل حساب‌ها</p>
-              <p
-                className={`text-2xl font-bold text-slate-900 transition-all ${
-                  privacyMode ? 'blur-md select-none' : ''
-                }`}
-              >
-                ۰ تومان
-              </p>
+          {!dbReady ? (
+            <div className="bg-white rounded-2xl border border-slate-200 p-6 text-sm text-slate-500">
+              در حال آماده‌سازی دیتابیس محلی...
             </div>
-            <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs">
-              <p className="text-xs text-slate-500 mb-1">درآمد این ماه</p>
-              <p
-                className={`text-2xl font-bold text-emerald-600 transition-all ${
-                  privacyMode ? 'blur-md select-none' : ''
-                }`}
-              >
-                ۰ تومان
-              </p>
-            </div>
-            <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs">
-              <p className="text-xs text-slate-500 mb-1">هزینه این ماه</p>
-              <p
-                className={`text-2xl font-bold text-rose-600 transition-all ${
-                  privacyMode ? 'blur-md select-none' : ''
-                }`}
-              >
-                ۰ تومان
-              </p>
-            </div>
-          </section>
+          ) : activeTab === 'dashboard' ? (
+            <>
+              <section className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs">
+                  <p className="text-xs text-slate-500 mb-1">موجودی کل حساب‌ها</p>
+                  <p
+                    className={`text-2xl font-bold text-slate-900 transition-all ${
+                      privacyMode ? 'blur-md select-none' : ''
+                    }`}
+                  >
+                    {formatToman(summary.totalBalance)}
+                  </p>
+                </div>
+                <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs">
+                  <p className="text-xs text-slate-500 mb-1">درآمد {monthRange.label}</p>
+                  <p
+                    className={`text-2xl font-bold text-emerald-600 transition-all ${
+                      privacyMode ? 'blur-md select-none' : ''
+                    }`}
+                  >
+                    {formatToman(summary.monthIncome)}
+                  </p>
+                </div>
+                <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs">
+                  <p className="text-xs text-slate-500 mb-1">هزینه {monthRange.label}</p>
+                  <p
+                    className={`text-2xl font-bold text-rose-600 transition-all ${
+                      privacyMode ? 'blur-md select-none' : ''
+                    }`}
+                  >
+                    {formatToman(summary.monthExpense)}
+                  </p>
+                </div>
+              </section>
 
-          <section className="bg-white rounded-2xl border border-slate-200 p-6 shadow-xs">
-            <h3 className="font-bold text-base text-slate-800 mb-2">
-              فاز ۱ با موفقیت راه‌اندازی شد
-            </h3>
-            <p className="text-sm text-slate-600 leading-relaxed">
-              پوسته PWA راست‌چین، پشتیبانی آفلاین و حالت محرمانه آماده است. در فاز بعدی
-              دیتابیس محلی (Dexie.js) برای ذخیره حساب‌ها، تراکنش‌ها و تاریخچه ساجست هوشمند
-              اضافه می‌شود.
-            </p>
-          </section>
+              <section className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs space-y-3">
+                <div className="flex items-center gap-2 text-emerald-700">
+                  <Database className="w-5 h-5" />
+                  <h3 className="font-bold text-base text-slate-800">
+                    وضعیت دیتابیس آفلاین (IndexedDB)
+                  </h3>
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-center">
+                  <div className="bg-slate-50 rounded-xl p-3">
+                    <p className="text-xs text-slate-500">حساب‌های فعال</p>
+                    <p className="text-lg font-bold text-slate-800 mt-0.5">
+                      {toPersianDigits(accounts.filter((a) => !a.isArchived).length)}
+                    </p>
+                  </div>
+                  <div className="bg-slate-50 rounded-xl p-3">
+                    <p className="text-xs text-slate-500">دسته‌بندی‌ها</p>
+                    <p className="text-lg font-bold text-slate-800 mt-0.5">
+                      {toPersianDigits(categories.length)}
+                    </p>
+                  </div>
+                  <div className="bg-slate-50 rounded-xl p-3">
+                    <p className="text-xs text-slate-500">تراکنش‌ها</p>
+                    <p className="text-lg font-bold text-slate-800 mt-0.5">
+                      {toPersianDigits(transactions.length)}
+                    </p>
+                  </div>
+                  <div className="bg-slate-50 rounded-xl p-3">
+                    <p className="text-xs text-slate-500">اقلام تاریخچه ساجست</p>
+                    <p className="text-lg font-bold text-slate-800 mt-0.5">
+                      {toPersianDigits(itemHistoryCount)}
+                    </p>
+                  </div>
+                </div>
+                <p className="text-xs text-slate-500">
+                  از تب «حساب‌ها» می‌توانید کارت‌های بانکی خود را اضافه کنید و در تب «تنظیمات» سقف
+                  بودجه هر دسته‌بندی را تعیین کنید. فرم ثبت سریع و مفسر پیامک در فاز ۳ اضافه می‌شود.
+                </p>
+              </section>
+            </>
+          ) : activeTab === 'accounts' ? (
+            <AccountsView accounts={accounts} balances={balances} privacyMode={privacyMode} />
+          ) : activeTab === 'settings' ? (
+            <CategoriesView categories={categories} privacyMode={privacyMode} />
+          ) : (
+            <section className="bg-white rounded-2xl border border-slate-200 p-6 shadow-xs space-y-2">
+              <h3 className="font-bold text-base text-slate-800">{currentTab.label}</h3>
+              <p className="text-sm text-slate-600">
+                این بخش در فاز ۳ (فرم ثبت سریع، ساجست هوشمند اقلام، مفسر پیامک‌های بانکی و صندوق
+                تراکنش‌های معلق) پیاده‌سازی می‌شود.
+              </p>
+            </section>
+          )}
         </main>
       </div>
 
@@ -176,16 +279,22 @@ export default function App() {
       <nav className="md:hidden fixed bottom-0 inset-x-0 bg-white border-t border-slate-200 px-2 py-1.5 flex items-center justify-around z-20">
         {NAV_ITEMS.map(({ id, label, icon: Icon }) => {
           const active = activeTab === id;
+          const showBadge = id === 'inbox' && summary.pendingCount > 0;
           return (
             <button
               key={id}
               onClick={() => setActiveTab(id)}
-              className={`flex flex-col items-center gap-1 px-2 py-1 rounded-xl text-[11px] font-medium transition-colors ${
+              className={`relative flex flex-col items-center gap-1 px-2 py-1 rounded-xl text-[11px] font-medium transition-colors ${
                 active ? 'text-emerald-600' : 'text-slate-500'
               }`}
             >
               <Icon className="w-5 h-5" />
               <span>{label}</span>
+              {showBadge && (
+                <span className="absolute -top-0.5 right-0.5 min-w-4 h-4 px-1 text-[10px] leading-4 text-center rounded-full bg-amber-400 text-slate-950 font-bold">
+                  {toPersianDigits(summary.pendingCount)}
+                </span>
+              )}
             </button>
           );
         })}
