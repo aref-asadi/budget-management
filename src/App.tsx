@@ -31,6 +31,8 @@ import AccountsView from './components/AccountsView';
 import CategoriesView from './components/CategoriesView';
 import TransactionForm from './components/TransactionForm';
 import InboxView from './components/InboxView';
+import AnalyticsDashboard from './components/AnalyticsDashboard';
+import BackupSection from './components/BackupSection';
 
 type TabId = 'dashboard' | 'add' | 'inbox' | 'accounts' | 'settings';
 
@@ -183,7 +185,7 @@ export default function App() {
               </>
             )}
           </span>
-          <span>فاز ۳</span>
+          <span>فاز ۴</span>
         </div>
       </aside>
 
@@ -278,6 +280,13 @@ export default function App() {
                   </button>
                 </div>
               )}
+
+              {/* داشبورد تحلیلی و نمودارها */}
+              <AnalyticsDashboard
+                transactions={transactions}
+                categories={categories}
+                privacyMode={privacyMode}
+              />
 
               {/* آخرین تراکنش‌ها */}
               <section className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
@@ -406,7 +415,14 @@ export default function App() {
           ) : activeTab === 'accounts' ? (
             <AccountsView accounts={accounts} balances={balances} privacyMode={privacyMode} />
           ) : (
-            <CategoriesView categories={categories} privacyMode={privacyMode} />
+            <div className="space-y-6">
+              <BackupSection
+                accounts={accounts}
+                categories={categories}
+                transactions={transactions}
+              />
+              <CategoriesView categories={categories} privacyMode={privacyMode} />
+            </div>
           )}
         </main>
       </div>
