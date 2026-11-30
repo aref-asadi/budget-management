@@ -27,12 +27,15 @@ import {
   getCurrentJalaliMonthRange,
   toPersianDigits,
 } from './utils/format';
+import { getStoredFamilyId, syncWithSupabase } from './services/syncEngine';
+import { getSupabaseClient } from './services/supabaseClient';
 import AccountsView from './components/AccountsView';
 import CategoriesView from './components/CategoriesView';
 import TransactionForm from './components/TransactionForm';
 import InboxView from './components/InboxView';
 import AnalyticsDashboard from './components/AnalyticsDashboard';
 import BackupSection from './components/BackupSection';
+import CloudSyncSection from './components/CloudSyncSection';
 
 type TabId = 'dashboard' | 'add' | 'inbox' | 'accounts' | 'settings';
 
@@ -66,8 +69,24 @@ export default function App() {
     }
   }, []);
 
+  // رصد آنلاین/آفلاین و همگام‌سازی خودکار پس از بازگشت اینترنت
   useEffect(() => {
-    const handleOnline = () => setIsOnline(true);
+    const triggerAutoSync = async () => {
+      const familyId = getStoredFamilyId();
+      const supabase = getSupabaseClient();
+      if (!familyId || !supabase || !navigator.onLine) return;
+      const { data } = await supabase.auth.getUser();
+      if (data.user) {
+        syncWithSupabase(familyId).catch(() => {
+          // خطای همگام‌سازی پس‌زمینه بی‌صدا نادیده گرفته می‌شود
+        });
+      }
+    };
+
+    const handleOnline = () => {
+      setIsOnline(true);
+      triggerAutoSync();
+    };
     const handleOffline = () => setIsOnline(false);
 
     window.addEventListener('online', handleOnline);
@@ -78,9 +97,29 @@ export default function App() {
     };
   }, []);
 
-  const accounts = useLiveQuery(() => db.accounts.toArray(), [], []);
-  const categories = useLiveQuery(() => db.categories.toArray(), [], []);
-  const transactions = useLiveQuery(() => db.transactions.toArray(), [], []);
+  const allAccounts = useLiveQuery(() => db.accounts.toArray(), [], []);
+  const allCategories = useLiveQuery(() => db.categories.toArray(), [], []);
+  const allTransactions = useLiveQuery(() => db.transactions.toArray(), [], []);
+
+  const accounts = useMemo(
+    () => allAccounts.filter((a) => a.syncStatus !== 'pending_delete'),
+    [allAccounts]
+  );
+  const categories = useMemo(
+    () => allCategories.filter((c) => c.syncStatus !== 'pending_delete'),
+    [allCategories]
+  );
+  const transactions = useMemo(
+    () => allTransactions.filter((t) => t.syncStatus !== 'pending_delete'),
+    [allTransactions]
+  );
+
+  const pendingLocalChanges = useMemo(() => {
+    const accDirty = allAccounts.filter((a) => a.syncStatus !== 'synced').length;
+    const catDirty = allCategories.filter((c) => c.syncStatus !== 'synced').length;
+    const txDirty = allTransactions.filter((t) => t.syncStatus !== 'synced').length;
+    return accDirty + catDirty + txDirty;
+  }, [allAccounts, allCategories, allTransactions]);
 
   const monthRange = useMemo(() => getCurrentJalaliMonthRange(), []);
 
@@ -109,7 +148,6 @@ export default function App() {
     let pendingCount = 0;
 
     for (const tx of transactions) {
-      if (tx.syncStatus === 'pending_delete') continue;
       if (tx.status === 'pending') pendingCount += 1;
       if (tx.date >= monthRange.start && tx.date <= monthRange.end) {
         if (tx.type === 'income') monthIncome += tx.amount;
@@ -121,11 +159,7 @@ export default function App() {
   }, [accounts, balances, transactions, monthRange]);
 
   const recentTransactions = useMemo(
-    () =>
-      transactions
-        .filter((tx) => tx.syncStatus !== 'pending_delete')
-        .sort((a, b) => b.date.localeCompare(a.date))
-        .slice(0, 12),
+    () => [...transactions].sort((a, b) => b.date.localeCompare(a.date)).slice(0, 12),
     [transactions]
   );
 
@@ -185,7 +219,7 @@ export default function App() {
               </>
             )}
           </span>
-          <span>فاز ۴</span>
+          <span>فاز ۵</span>
         </div>
       </aside>
 
@@ -416,6 +450,10 @@ export default function App() {
             <AccountsView accounts={accounts} balances={balances} privacyMode={privacyMode} />
           ) : (
             <div className="space-y-6">
+              <CloudSyncSection
+                isOnline={isOnline}
+                pendingLocalChanges={pendingLocalChanges}
+              />
               <BackupSection
                 accounts={accounts}
                 categories={categories}

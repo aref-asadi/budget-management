@@ -132,6 +132,7 @@ export async function deleteOrArchiveAccount(id: string): Promise<'deleted' | 'a
     .equals(id)
     .or('toAccountId')
     .equals(id)
+    .filter((tx) => tx.syncStatus !== 'pending_delete')
     .count();
 
   if (linkedCount > 0) {
@@ -139,7 +140,15 @@ export async function deleteOrArchiveAccount(id: string): Promise<'deleted' | 'a
     return 'archived';
   }
 
-  await db.accounts.delete(id);
+  const existing = await db.accounts.get(id);
+  if (existing?.syncStatus === 'synced') {
+    await db.accounts.update(id, {
+      syncStatus: 'pending_delete',
+      updatedAt: new Date().toISOString(),
+    });
+  } else {
+    await db.accounts.delete(id);
+  }
   return 'deleted';
 }
 
@@ -149,6 +158,7 @@ export function computeAccountBalances(
 ): Record<string, number> {
   const balances: Record<string, number> = {};
   for (const acc of accounts) {
+    if (acc.syncStatus === 'pending_delete') continue;
     balances[acc.id] = acc.initialBalance;
   }
 
@@ -203,7 +213,15 @@ export async function updateCategory(
 }
 
 export async function deleteCategory(id: string): Promise<void> {
-  await db.categories.delete(id);
+  const existing = await db.categories.get(id);
+  if (existing?.syncStatus === 'synced') {
+    await db.categories.update(id, {
+      syncStatus: 'pending_delete',
+      updatedAt: new Date().toISOString(),
+    });
+  } else {
+    await db.categories.delete(id);
+  }
 }
 
 export async function upsertItemHistory(input: {
@@ -394,5 +412,13 @@ export async function updateTransaction(
 }
 
 export async function deleteTransaction(id: string): Promise<void> {
-  await db.transactions.delete(id);
+  const existing = await db.transactions.get(id);
+  if (existing?.syncStatus === 'synced') {
+    await db.transactions.update(id, {
+      syncStatus: 'pending_delete',
+      updatedAt: new Date().toISOString(),
+    });
+  } else {
+    await db.transactions.delete(id);
+  }
 }
