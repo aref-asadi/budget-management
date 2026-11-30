@@ -1,0 +1,511 @@
+import { useEffect, useMemo, useState } from 'react';
+import { useLiveQuery } from 'dexie-react-hooks';
+import {
+  LayoutDashboard,
+  PlusCircle,
+  Inbox,
+  Wallet,
+  Settings,
+  Eye,
+  EyeOff,
+  Wifi,
+  WifiOff,
+  Trash2,
+  ArrowDownLeft,
+  ArrowUpRight,
+  ArrowLeftRight,
+} from 'lucide-react';
+import {
+  computeAccountBalances,
+  db,
+  deleteTransaction,
+  seedInitialData,
+} from './db/database';
+import {
+  formatJalaliDateTime,
+  formatToman,
+  getCurrentJalaliMonthRange,
+  toPersianDigits,
+} from './utils/format';
+import { getStoredFamilyId, syncWithSupabase } from './services/syncEngine';
+import { getSupabaseClient } from './services/supabaseClient';
+import { initAndroidSmsBridge } from './services/androidSmsBridge';
+import AccountsView from './components/AccountsView';
+import CategoriesView from './components/CategoriesView';
+import TransactionForm from './components/TransactionForm';
+import InboxView from './components/InboxView';
+import AnalyticsDashboard from './components/AnalyticsDashboard';
+import BackupSection from './components/BackupSection';
+import CloudSyncSection from './components/CloudSyncSection';
+import AndroidSmsSection from './components/AndroidSmsSection';
+
+type TabId = 'dashboard' | 'add' | 'inbox' | 'accounts' | 'settings';
+
+const NAV_ITEMS: { id: TabId; label: string; icon: typeof LayoutDashboard }[] = [
+  { id: 'dashboard', label: 'داشبورد', icon: LayoutDashboard },
+  { id: 'add', label: 'ثبت سریع', icon: PlusCircle },
+  { id: 'inbox', label: 'معلق‌ها', icon: Inbox },
+  { id: 'accounts', label: 'حساب‌ها', icon: Wallet },
+  { id: 'settings', label: 'تنظیمات', icon: Settings },
+];
+
+export default function App() {
+  const [activeTab, setActiveTab] = useState<TabId>('dashboard');
+  const [privacyMode, setPrivacyMode] = useState(false);
+  const [isOnline, setIsOnline] = useState(navigator.onLine);
+  const [dbReady, setDbReady] = useState(false);
+  const [incomingSms, setIncomingSms] = useState<string | undefined>(undefined);
+
+  useEffect(() => {
+    seedInitialData().then(() => setDbReady(true));
+  }, []);
+
+  // دریافت خودکار پیامک از طریق پارامتر URL (برای Web Share یا MacroDroid/Shortcuts)
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const sharedText = params.get('sms') || params.get('text') || params.get('title');
+    if (sharedText && sharedText.trim()) {
+      setIncomingSms(sharedText.trim());
+      setActiveTab('add');
+      window.history.replaceState({}, document.title, window.location.pathname);
+    }
+  }, []);
+
+  // اتصال به پل بومی پیامک بانکی در اپلیکیشن اندروید (Capacitor)
+  useEffect(() => {
+    if (!dbReady) return;
+    return initAndroidSmsBridge({
+      onQuickAddSms: (body) => {
+        setIncomingSms(body);
+        setActiveTab('add');
+      },
+      onPendingSaved: () => {
+        // تراکنش به‌صورت خودکار در صندوق معلق‌ها ذخیره شد
+      },
+    });
+  }, [dbReady]);
+
+  // رصد آنلاین/آفلاین و همگام‌سازی خودکار پس از بازگشت اینترنت
+  useEffect(() => {
+    const triggerAutoSync = async () => {
+      const familyId = getStoredFamilyId();
+      const supabase = getSupabaseClient();
+      if (!familyId || !supabase || !navigator.onLine) return;
+      const { data } = await supabase.auth.getUser();
+      if (data.user) {
+        syncWithSupabase(familyId).catch(() => {
+          // خطای همگام‌سازی پس‌زمینه بی‌صدا نادیده گرفته می‌شود
+        });
+      }
+    };
+
+    const handleOnline = () => {
+      setIsOnline(true);
+      triggerAutoSync();
+    };
+    const handleOffline = () => setIsOnline(false);
+
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+    };
+  }, []);
+
+  const allAccounts = useLiveQuery(() => db.accounts.toArray(), [], []);
+  const allCategories = useLiveQuery(() => db.categories.toArray(), [], []);
+  const allTransactions = useLiveQuery(() => db.transactions.toArray(), [], []);
+
+  const accounts = useMemo(
+    () => allAccounts.filter((a) => a.syncStatus !== 'pending_delete'),
+    [allAccounts]
+  );
+  const categories = useMemo(
+    () => allCategories.filter((c) => c.syncStatus !== 'pending_delete'),
+    [allCategories]
+  );
+  const transactions = useMemo(
+    () => allTransactions.filter((t) => t.syncStatus !== 'pending_delete'),
+    [allTransactions]
+  );
+
+  const pendingLocalChanges = useMemo(() => {
+    const accDirty = allAccounts.filter((a) => a.syncStatus !== 'synced').length;
+    const catDirty = allCategories.filter((c) => c.syncStatus !== 'synced').length;
+    const txDirty = allTransactions.filter((t) => t.syncStatus !== 'synced').length;
+    return accDirty + catDirty + txDirty;
+  }, [allAccounts, allCategories, allTransactions]);
+
+  const monthRange = useMemo(() => getCurrentJalaliMonthRange(), []);
+
+  const balances = useMemo(
+    () => computeAccountBalances(accounts, transactions),
+    [accounts, transactions]
+  );
+
+  const accountMap = useMemo(
+    () => Object.fromEntries(accounts.map((a) => [a.id, a])),
+    [accounts]
+  );
+
+  const categoryMap = useMemo(
+    () => Object.fromEntries(categories.map((c) => [c.id, c])),
+    [categories]
+  );
+
+  const summary = useMemo(() => {
+    const totalBalance = accounts
+      .filter((a) => !a.isArchived)
+      .reduce((sum, acc) => sum + (balances[acc.id] ?? acc.initialBalance), 0);
+
+    let monthIncome = 0;
+    let monthExpense = 0;
+    let pendingCount = 0;
+
+    for (const tx of transactions) {
+      if (tx.status === 'pending') pendingCount += 1;
+      if (tx.date >= monthRange.start && tx.date <= monthRange.end) {
+        if (tx.type === 'income') monthIncome += tx.amount;
+        if (tx.type === 'expense') monthExpense += tx.amount;
+      }
+    }
+
+    return { totalBalance, monthIncome, monthExpense, pendingCount };
+  }, [accounts, balances, transactions, monthRange]);
+
+  const recentTransactions = useMemo(
+    () => [...transactions].sort((a, b) => b.date.localeCompare(a.date)).slice(0, 12),
+    [transactions]
+  );
+
+  const currentTab = NAV_ITEMS.find((item) => item.id === activeTab)!;
+
+  return (
+    <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col md:flex-row">
+      {/* Desktop Sidebar */}
+      <aside className="hidden md:flex md:w-64 md:flex-col bg-slate-900 text-slate-100 p-4 shrink-0">
+        <div className="flex items-center gap-3 px-2 py-3 mb-6 border-b border-slate-800">
+          <img src="/icon.svg" alt="حساب‌یار" className="w-9 h-9 rounded-xl" />
+          <div>
+            <h1 className="font-bold text-base leading-tight">حساب‌یار</h1>
+            <p className="text-xs text-slate-400">مدیریت مالی شخصی و خانوادگی</p>
+          </div>
+        </div>
+
+        <nav className="flex-1 space-y-1">
+          {NAV_ITEMS.map(({ id, label, icon: Icon }) => {
+            const active = activeTab === id;
+            const showBadge = id === 'inbox' && summary.pendingCount > 0;
+            return (
+              <button
+                key={id}
+                onClick={() => setActiveTab(id)}
+                className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-sm font-medium transition-colors cursor-pointer ${
+                  active
+                    ? 'bg-emerald-500 text-white shadow-sm'
+                    : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+                }`}
+              >
+                <span className="flex items-center gap-3">
+                  <Icon className="w-5 h-5" />
+                  <span>{label}</span>
+                </span>
+                {showBadge && (
+                  <span className="px-2 py-0.5 text-xs rounded-full bg-amber-400 text-slate-950 font-bold">
+                    {toPersianDigits(summary.pendingCount)}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </nav>
+
+        <div className="pt-4 border-t border-slate-800 flex items-center justify-between text-xs text-slate-400 px-2">
+          <span className="flex items-center gap-1.5">
+            {isOnline ? (
+              <>
+                <Wifi className="w-4 h-4 text-emerald-400" />
+                آنلاین
+              </>
+            ) : (
+              <>
+                <WifiOff className="w-4 h-4 text-amber-400" />
+                آفلاین (ذخیره محلی)
+              </>
+            )}
+          </span>
+          <span>نسخه ۱.۰</span>
+        </div>
+      </aside>
+
+      {/* Main Area */}
+      <div className="flex-1 flex flex-col min-w-0 pb-20 md:pb-0">
+        {/* Top Header */}
+        <header className="sticky top-0 z-10 bg-white/90 backdrop-blur border-b border-slate-200 px-4 py-3 flex items-center justify-between">
+          <div className="flex items-center gap-2.5">
+            <img src="/icon.svg" alt="حساب‌یار" className="w-7 h-7 rounded-lg md:hidden" />
+            <div>
+              <h2 className="font-bold text-lg text-slate-800 leading-tight">{currentTab.label}</h2>
+              {activeTab === 'dashboard' && (
+                <p className="text-[11px] text-slate-500">{monthRange.label}</p>
+              )}
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <span
+              className={`md:hidden inline-flex items-center gap-1 text-xs px-2 py-1 rounded-full ${
+                isOnline ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700'
+              }`}
+            >
+              {isOnline ? <Wifi className="w-3.5 h-3.5" /> : <WifiOff className="w-3.5 h-3.5" />}
+              {isOnline ? 'آنلاین' : 'آفلاین'}
+            </span>
+
+            <button
+              onClick={() => setPrivacyMode((prev) => !prev)}
+              title={privacyMode ? 'نمایش مبالغ' : 'مخفی کردن مبالغ'}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-medium text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer"
+            >
+              {privacyMode ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+              <span className="hidden sm:inline">
+                {privacyMode ? 'حالت محرمانه فعال' : 'حالت محرمانه'}
+              </span>
+            </button>
+          </div>
+        </header>
+
+        {/* Page Content */}
+        <main className="flex-1 p-4 md:p-6 max-w-5xl w-full mx-auto space-y-6">
+          {!dbReady ? (
+            <div className="bg-white rounded-2xl border border-slate-200 p-6 text-sm text-slate-500">
+              در حال آماده‌سازی دیتابیس محلی...
+            </div>
+          ) : activeTab === 'dashboard' ? (
+            <>
+              <section className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs">
+                  <p className="text-xs text-slate-500 mb-1">موجودی کل حساب‌ها</p>
+                  <p
+                    className={`text-2xl font-bold text-slate-900 transition-all ${
+                      privacyMode ? 'blur-md select-none' : ''
+                    }`}
+                  >
+                    {formatToman(summary.totalBalance)}
+                  </p>
+                </div>
+                <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs">
+                  <p className="text-xs text-slate-500 mb-1">درآمد {monthRange.label}</p>
+                  <p
+                    className={`text-2xl font-bold text-emerald-600 transition-all ${
+                      privacyMode ? 'blur-md select-none' : ''
+                    }`}
+                  >
+                    {formatToman(summary.monthIncome)}
+                  </p>
+                </div>
+                <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs">
+                  <p className="text-xs text-slate-500 mb-1">هزینه {monthRange.label}</p>
+                  <p
+                    className={`text-2xl font-bold text-rose-600 transition-all ${
+                      privacyMode ? 'blur-md select-none' : ''
+                    }`}
+                  >
+                    {formatToman(summary.monthExpense)}
+                  </p>
+                </div>
+              </section>
+
+              {summary.pendingCount > 0 && (
+                <div className="bg-amber-50 border border-amber-200 rounded-2xl p-4 flex items-center justify-between gap-3">
+                  <p className="text-xs text-amber-900 font-medium">
+                    {toPersianDigits(summary.pendingCount)} تراکنش در صندوق معلق‌ها منتظر تکمیل است.
+                  </p>
+                  <button
+                    onClick={() => setActiveTab('inbox')}
+                    className="px-3 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-xs font-bold cursor-pointer shrink-0"
+                  >
+                    مشاهده معلق‌ها
+                  </button>
+                </div>
+              )}
+
+              {/* داشبورد تحلیلی و نمودارها */}
+              <AnalyticsDashboard
+                transactions={transactions}
+                categories={categories}
+                privacyMode={privacyMode}
+              />
+
+              {/* آخرین تراکنش‌ها */}
+              <section className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
+                <div className="px-4 py-3.5 border-b border-slate-100 flex items-center justify-between">
+                  <h3 className="font-bold text-sm text-slate-800">آخرین تراکنش‌ها</h3>
+                  <button
+                    onClick={() => setActiveTab('add')}
+                    className="inline-flex items-center gap-1 text-xs font-medium text-emerald-600 hover:text-emerald-700 cursor-pointer"
+                  >
+                    <PlusCircle className="w-4 h-4" />
+                    <span>ثبت جدید</span>
+                  </button>
+                </div>
+
+                {recentTransactions.length === 0 ? (
+                  <div className="p-8 text-center text-xs text-slate-500">
+                    هنوز تراکنشی ثبت نشده است. از تب «ثبت سریع» اولین تراکنش یا پیامک بانکی را وارد
+                    کنید.
+                  </div>
+                ) : (
+                  <div className="divide-y divide-slate-100">
+                    {recentTransactions.map((tx) => {
+                      const acc = accountMap[tx.accountId];
+                      const cat = tx.categoryId ? categoryMap[tx.categoryId] : undefined;
+                      return (
+                        <div
+                          key={tx.id}
+                          className="px-4 py-3 flex items-center justify-between gap-3 hover:bg-slate-50/70"
+                        >
+                          <div className="flex items-center gap-3 min-w-0">
+                            <span
+                              className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
+                                tx.type === 'income'
+                                  ? 'bg-emerald-50 text-emerald-600'
+                                  : tx.type === 'transfer'
+                                    ? 'bg-sky-50 text-sky-600'
+                                    : 'bg-rose-50 text-rose-600'
+                              }`}
+                            >
+                              {tx.type === 'income' ? (
+                                <ArrowDownLeft className="w-4 h-4" />
+                              ) : tx.type === 'transfer' ? (
+                                <ArrowLeftRight className="w-4 h-4" />
+                              ) : (
+                                <ArrowUpRight className="w-4 h-4" />
+                              )}
+                            </span>
+
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-2">
+                                <p className="text-sm font-medium text-slate-800 truncate">
+                                  {tx.description}
+                                </p>
+                                {tx.status === 'pending' && (
+                                  <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 font-medium">
+                                    معلق
+                                  </span>
+                                )}
+                              </div>
+                              <p className="text-[11px] text-slate-500 truncate">
+                                {cat ? `${cat.name} • ` : ''}
+                                {acc?.name ?? ''}
+                                {tx.quantity
+                                  ? ` • ${toPersianDigits(tx.quantity)} ${tx.unit ?? ''}`
+                                  : ''}
+                                {' • '}
+                                {formatJalaliDateTime(tx.date)}
+                              </p>
+                            </div>
+                          </div>
+
+                          <div className="flex items-center gap-2 shrink-0">
+                            <div className="text-left">
+                              <p
+                                className={`text-sm font-bold ${
+                                  tx.type === 'income'
+                                    ? 'text-emerald-600'
+                                    : tx.type === 'transfer'
+                                      ? 'text-sky-600'
+                                      : 'text-slate-900'
+                                } ${privacyMode ? 'blur-md select-none' : ''}`}
+                              >
+                                {tx.type === 'income' ? '+' : tx.type === 'expense' ? '−' : ''}{' '}
+                                {formatToman(tx.amount)}
+                              </p>
+                              {tx.unitPrice && tx.unit && (
+                                <p
+                                  className={`text-[10px] text-slate-400 ${
+                                    privacyMode ? 'blur-sm select-none' : ''
+                                  }`}
+                                >
+                                  هر {tx.unit} {formatToman(tx.unitPrice)}
+                                </p>
+                              )}
+                            </div>
+
+                            <button
+                              onClick={() => deleteTransaction(tx.id)}
+                              title="حذف تراکنش"
+                              className="p-1.5 rounded-lg text-slate-300 hover:text-rose-600 hover:bg-rose-50 cursor-pointer"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </section>
+            </>
+          ) : activeTab === 'add' ? (
+            <TransactionForm
+              accounts={accounts}
+              categories={categories}
+              initialSmsText={incomingSms}
+              onClearInitialSms={() => setIncomingSms(undefined)}
+            />
+          ) : activeTab === 'inbox' ? (
+            <InboxView
+              transactions={transactions}
+              accounts={accounts}
+              categories={categories}
+              privacyMode={privacyMode}
+            />
+          ) : activeTab === 'accounts' ? (
+            <AccountsView accounts={accounts} balances={balances} privacyMode={privacyMode} />
+          ) : (
+            <div className="space-y-6">
+              <AndroidSmsSection />
+              <CloudSyncSection
+                isOnline={isOnline}
+                pendingLocalChanges={pendingLocalChanges}
+              />
+              <BackupSection
+                accounts={accounts}
+                categories={categories}
+                transactions={transactions}
+              />
+              <CategoriesView categories={categories} privacyMode={privacyMode} />
+            </div>
+          )}
+        </main>
+      </div>
+
+      {/* Mobile Bottom Navigation */}
+      <nav className="md:hidden fixed bottom-0 inset-x-0 bg-white border-t border-slate-200 px-2 py-1.5 flex items-center justify-around z-20">
+        {NAV_ITEMS.map(({ id, label, icon: Icon }) => {
+          const active = activeTab === id;
+          const showBadge = id === 'inbox' && summary.pendingCount > 0;
+          return (
+            <button
+              key={id}
+              onClick={() => setActiveTab(id)}
+              className={`relative flex flex-col items-center gap-1 px-2 py-1 rounded-xl text-[11px] font-medium transition-colors ${
+                active ? 'text-emerald-600' : 'text-slate-500'
+              }`}
+            >
+              <Icon className="w-5 h-5" />
+              <span>{label}</span>
+              {showBadge && (
+                <span className="absolute -top-0.5 right-0.5 min-w-4 h-4 px-1 text-[10px] leading-4 text-center rounded-full bg-amber-400 text-slate-950 font-bold">
+                  {toPersianDigits(summary.pendingCount)}
+                </span>
+              )}
+            </button>
+          );
+        })}
+      </nav>
+    </div>
+  );
+}
