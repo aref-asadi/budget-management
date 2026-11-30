@@ -29,6 +29,7 @@ import {
 } from './utils/format';
 import { getStoredFamilyId, syncWithSupabase } from './services/syncEngine';
 import { getSupabaseClient } from './services/supabaseClient';
+import { initAndroidSmsBridge } from './services/androidSmsBridge';
 import AccountsView from './components/AccountsView';
 import CategoriesView from './components/CategoriesView';
 import TransactionForm from './components/TransactionForm';
@@ -36,6 +37,7 @@ import InboxView from './components/InboxView';
 import AnalyticsDashboard from './components/AnalyticsDashboard';
 import BackupSection from './components/BackupSection';
 import CloudSyncSection from './components/CloudSyncSection';
+import AndroidSmsSection from './components/AndroidSmsSection';
 
 type TabId = 'dashboard' | 'add' | 'inbox' | 'accounts' | 'settings';
 
@@ -68,6 +70,20 @@ export default function App() {
       window.history.replaceState({}, document.title, window.location.pathname);
     }
   }, []);
+
+  // اتصال به پل بومی پیامک بانکی در اپلیکیشن اندروید (Capacitor)
+  useEffect(() => {
+    if (!dbReady) return;
+    return initAndroidSmsBridge({
+      onQuickAddSms: (body) => {
+        setIncomingSms(body);
+        setActiveTab('add');
+      },
+      onPendingSaved: () => {
+        // تراکنش به‌صورت خودکار در صندوق معلق‌ها ذخیره شد
+      },
+    });
+  }, [dbReady]);
 
   // رصد آنلاین/آفلاین و همگام‌سازی خودکار پس از بازگشت اینترنت
   useEffect(() => {
@@ -219,7 +235,7 @@ export default function App() {
               </>
             )}
           </span>
-          <span>فاز ۵</span>
+          <span>نسخه ۱.۰</span>
         </div>
       </aside>
 
@@ -450,6 +466,7 @@ export default function App() {
             <AccountsView accounts={accounts} balances={balances} privacyMode={privacyMode} />
           ) : (
             <div className="space-y-6">
+              <AndroidSmsSection />
               <CloudSyncSection
                 isOnline={isOnline}
                 pendingLocalChanges={pendingLocalChanges}
