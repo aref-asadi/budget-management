@@ -10,12 +10,27 @@ import {
   EyeOff,
   Wifi,
   WifiOff,
-  Database,
+  Trash2,
+  ArrowDownLeft,
+  ArrowUpRight,
+  ArrowLeftRight,
 } from 'lucide-react';
-import { computeAccountBalances, db, seedInitialData } from './db/database';
-import { formatToman, getCurrentJalaliMonthRange, toPersianDigits } from './utils/format';
+import {
+  computeAccountBalances,
+  db,
+  deleteTransaction,
+  seedInitialData,
+} from './db/database';
+import {
+  formatJalaliDateTime,
+  formatToman,
+  getCurrentJalaliMonthRange,
+  toPersianDigits,
+} from './utils/format';
 import AccountsView from './components/AccountsView';
 import CategoriesView from './components/CategoriesView';
+import TransactionForm from './components/TransactionForm';
+import InboxView from './components/InboxView';
 
 type TabId = 'dashboard' | 'add' | 'inbox' | 'accounts' | 'settings';
 
@@ -32,9 +47,21 @@ export default function App() {
   const [privacyMode, setPrivacyMode] = useState(false);
   const [isOnline, setIsOnline] = useState(navigator.onLine);
   const [dbReady, setDbReady] = useState(false);
+  const [incomingSms, setIncomingSms] = useState<string | undefined>(undefined);
 
   useEffect(() => {
     seedInitialData().then(() => setDbReady(true));
+  }, []);
+
+  // دریافت خودکار پیامک از طریق پارامتر URL (برای Web Share یا MacroDroid/Shortcuts)
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const sharedText = params.get('sms') || params.get('text') || params.get('title');
+    if (sharedText && sharedText.trim()) {
+      setIncomingSms(sharedText.trim());
+      setActiveTab('add');
+      window.history.replaceState({}, document.title, window.location.pathname);
+    }
   }, []);
 
   useEffect(() => {
@@ -52,13 +79,22 @@ export default function App() {
   const accounts = useLiveQuery(() => db.accounts.toArray(), [], []);
   const categories = useLiveQuery(() => db.categories.toArray(), [], []);
   const transactions = useLiveQuery(() => db.transactions.toArray(), [], []);
-  const itemHistoryCount = useLiveQuery(() => db.itemHistory.count(), [], 0);
 
   const monthRange = useMemo(() => getCurrentJalaliMonthRange(), []);
 
   const balances = useMemo(
     () => computeAccountBalances(accounts, transactions),
     [accounts, transactions]
+  );
+
+  const accountMap = useMemo(
+    () => Object.fromEntries(accounts.map((a) => [a.id, a])),
+    [accounts]
+  );
+
+  const categoryMap = useMemo(
+    () => Object.fromEntries(categories.map((c) => [c.id, c])),
+    [categories]
   );
 
   const summary = useMemo(() => {
@@ -81,6 +117,15 @@ export default function App() {
 
     return { totalBalance, monthIncome, monthExpense, pendingCount };
   }, [accounts, balances, transactions, monthRange]);
+
+  const recentTransactions = useMemo(
+    () =>
+      transactions
+        .filter((tx) => tx.syncStatus !== 'pending_delete')
+        .sort((a, b) => b.date.localeCompare(a.date))
+        .slice(0, 12),
+    [transactions]
+  );
 
   const currentTab = NAV_ITEMS.find((item) => item.id === activeTab)!;
 
@@ -138,7 +183,7 @@ export default function App() {
               </>
             )}
           </span>
-          <span>فاز ۲</span>
+          <span>فاز ۳</span>
         </div>
       </aside>
 
@@ -220,57 +265,148 @@ export default function App() {
                 </div>
               </section>
 
-              <section className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs space-y-3">
-                <div className="flex items-center gap-2 text-emerald-700">
-                  <Database className="w-5 h-5" />
-                  <h3 className="font-bold text-base text-slate-800">
-                    وضعیت دیتابیس آفلاین (IndexedDB)
-                  </h3>
+              {summary.pendingCount > 0 && (
+                <div className="bg-amber-50 border border-amber-200 rounded-2xl p-4 flex items-center justify-between gap-3">
+                  <p className="text-xs text-amber-900 font-medium">
+                    {toPersianDigits(summary.pendingCount)} تراکنش در صندوق معلق‌ها منتظر تکمیل است.
+                  </p>
+                  <button
+                    onClick={() => setActiveTab('inbox')}
+                    className="px-3 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-xs font-bold cursor-pointer shrink-0"
+                  >
+                    مشاهده معلق‌ها
+                  </button>
                 </div>
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-center">
-                  <div className="bg-slate-50 rounded-xl p-3">
-                    <p className="text-xs text-slate-500">حساب‌های فعال</p>
-                    <p className="text-lg font-bold text-slate-800 mt-0.5">
-                      {toPersianDigits(accounts.filter((a) => !a.isArchived).length)}
-                    </p>
-                  </div>
-                  <div className="bg-slate-50 rounded-xl p-3">
-                    <p className="text-xs text-slate-500">دسته‌بندی‌ها</p>
-                    <p className="text-lg font-bold text-slate-800 mt-0.5">
-                      {toPersianDigits(categories.length)}
-                    </p>
-                  </div>
-                  <div className="bg-slate-50 rounded-xl p-3">
-                    <p className="text-xs text-slate-500">تراکنش‌ها</p>
-                    <p className="text-lg font-bold text-slate-800 mt-0.5">
-                      {toPersianDigits(transactions.length)}
-                    </p>
-                  </div>
-                  <div className="bg-slate-50 rounded-xl p-3">
-                    <p className="text-xs text-slate-500">اقلام تاریخچه ساجست</p>
-                    <p className="text-lg font-bold text-slate-800 mt-0.5">
-                      {toPersianDigits(itemHistoryCount)}
-                    </p>
-                  </div>
+              )}
+
+              {/* آخرین تراکنش‌ها */}
+              <section className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
+                <div className="px-4 py-3.5 border-b border-slate-100 flex items-center justify-between">
+                  <h3 className="font-bold text-sm text-slate-800">آخرین تراکنش‌ها</h3>
+                  <button
+                    onClick={() => setActiveTab('add')}
+                    className="inline-flex items-center gap-1 text-xs font-medium text-emerald-600 hover:text-emerald-700 cursor-pointer"
+                  >
+                    <PlusCircle className="w-4 h-4" />
+                    <span>ثبت جدید</span>
+                  </button>
                 </div>
-                <p className="text-xs text-slate-500">
-                  از تب «حساب‌ها» می‌توانید کارت‌های بانکی خود را اضافه کنید و در تب «تنظیمات» سقف
-                  بودجه هر دسته‌بندی را تعیین کنید. فرم ثبت سریع و مفسر پیامک در فاز ۳ اضافه می‌شود.
-                </p>
+
+                {recentTransactions.length === 0 ? (
+                  <div className="p-8 text-center text-xs text-slate-500">
+                    هنوز تراکنشی ثبت نشده است. از تب «ثبت سریع» اولین تراکنش یا پیامک بانکی را وارد
+                    کنید.
+                  </div>
+                ) : (
+                  <div className="divide-y divide-slate-100">
+                    {recentTransactions.map((tx) => {
+                      const acc = accountMap[tx.accountId];
+                      const cat = tx.categoryId ? categoryMap[tx.categoryId] : undefined;
+                      return (
+                        <div
+                          key={tx.id}
+                          className="px-4 py-3 flex items-center justify-between gap-3 hover:bg-slate-50/70"
+                        >
+                          <div className="flex items-center gap-3 min-w-0">
+                            <span
+                              className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
+                                tx.type === 'income'
+                                  ? 'bg-emerald-50 text-emerald-600'
+                                  : tx.type === 'transfer'
+                                    ? 'bg-sky-50 text-sky-600'
+                                    : 'bg-rose-50 text-rose-600'
+                              }`}
+                            >
+                              {tx.type === 'income' ? (
+                                <ArrowDownLeft className="w-4 h-4" />
+                              ) : tx.type === 'transfer' ? (
+                                <ArrowLeftRight className="w-4 h-4" />
+                              ) : (
+                                <ArrowUpRight className="w-4 h-4" />
+                              )}
+                            </span>
+
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-2">
+                                <p className="text-sm font-medium text-slate-800 truncate">
+                                  {tx.description}
+                                </p>
+                                {tx.status === 'pending' && (
+                                  <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 font-medium">
+                                    معلق
+                                  </span>
+                                )}
+                              </div>
+                              <p className="text-[11px] text-slate-500 truncate">
+                                {cat ? `${cat.name} • ` : ''}
+                                {acc?.name ?? ''}
+                                {tx.quantity
+                                  ? ` • ${toPersianDigits(tx.quantity)} ${tx.unit ?? ''}`
+                                  : ''}
+                                {' • '}
+                                {formatJalaliDateTime(tx.date)}
+                              </p>
+                            </div>
+                          </div>
+
+                          <div className="flex items-center gap-2 shrink-0">
+                            <div className="text-left">
+                              <p
+                                className={`text-sm font-bold ${
+                                  tx.type === 'income'
+                                    ? 'text-emerald-600'
+                                    : tx.type === 'transfer'
+                                      ? 'text-sky-600'
+                                      : 'text-slate-900'
+                                } ${privacyMode ? 'blur-md select-none' : ''}`}
+                              >
+                                {tx.type === 'income' ? '+' : tx.type === 'expense' ? '−' : ''}{' '}
+                                {formatToman(tx.amount)}
+                              </p>
+                              {tx.unitPrice && tx.unit && (
+                                <p
+                                  className={`text-[10px] text-slate-400 ${
+                                    privacyMode ? 'blur-sm select-none' : ''
+                                  }`}
+                                >
+                                  هر {tx.unit} {formatToman(tx.unitPrice)}
+                                </p>
+                              )}
+                            </div>
+
+                            <button
+                              onClick={() => deleteTransaction(tx.id)}
+                              title="حذف تراکنش"
+                              className="p-1.5 rounded-lg text-slate-300 hover:text-rose-600 hover:bg-rose-50 cursor-pointer"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
               </section>
             </>
+          ) : activeTab === 'add' ? (
+            <TransactionForm
+              accounts={accounts}
+              categories={categories}
+              initialSmsText={incomingSms}
+              onClearInitialSms={() => setIncomingSms(undefined)}
+            />
+          ) : activeTab === 'inbox' ? (
+            <InboxView
+              transactions={transactions}
+              accounts={accounts}
+              categories={categories}
+              privacyMode={privacyMode}
+            />
           ) : activeTab === 'accounts' ? (
             <AccountsView accounts={accounts} balances={balances} privacyMode={privacyMode} />
-          ) : activeTab === 'settings' ? (
-            <CategoriesView categories={categories} privacyMode={privacyMode} />
           ) : (
-            <section className="bg-white rounded-2xl border border-slate-200 p-6 shadow-xs space-y-2">
-              <h3 className="font-bold text-base text-slate-800">{currentTab.label}</h3>
-              <p className="text-sm text-slate-600">
-                این بخش در فاز ۳ (فرم ثبت سریع، ساجست هوشمند اقلام، مفسر پیامک‌های بانکی و صندوق
-                تراکنش‌های معلق) پیاده‌سازی می‌شود.
-              </p>
-            </section>
+            <CategoriesView categories={categories} privacyMode={privacyMode} />
           )}
         </main>
       </div>

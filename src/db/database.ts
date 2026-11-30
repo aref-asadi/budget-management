@@ -6,6 +6,8 @@ import type {
   CategoryType,
   ItemHistory,
   Transaction,
+  TransactionStatus,
+  TransactionType,
 } from '../types/finance';
 import { generateId, normalizePersianText } from '../utils/format';
 
@@ -27,6 +29,8 @@ export class HesabYarDB extends Dexie {
 }
 
 export const db = new HesabYarDB();
+
+export const DEFAULT_UNITS = ['عدد', 'کیلوگرم', 'گرم', 'بسته', 'لیتر', 'بطری', 'جفت', 'متر', 'ساعت'];
 
 const DEFAULT_CATEGORIES: { name: string; type: CategoryType; color: string }[] = [
   { name: 'خوراک و سوپرمارکت', type: 'expense', color: '#10b981' },
@@ -111,7 +115,9 @@ export async function createAccount(input: {
 
 export async function updateAccount(
   id: string,
-  changes: Partial<Pick<Account, 'name' | 'bankName' | 'cardLast4' | 'type' | 'initialBalance' | 'color' | 'isArchived'>>
+  changes: Partial<
+    Pick<Account, 'name' | 'bankName' | 'cardLast4' | 'type' | 'initialBalance' | 'color' | 'isArchived'>
+  >
 ): Promise<void> {
   await db.accounts.update(id, {
     ...changes,
@@ -253,4 +259,140 @@ export async function searchItemHistory(query: string, limit = 6): Promise<ItemH
     return all.slice(0, limit);
   }
   return all.filter((item) => item.normalizedTitle.includes(normalized)).slice(0, limit);
+}
+
+export async function getSuggestedUnits(): Promise<string[]> {
+  const items = await db.itemHistory.orderBy('usageCount').reverse().toArray();
+  const seen = new Set<string>();
+  const result: string[] = [];
+
+  for (const item of items) {
+    const unit = item.lastUnit?.trim();
+    if (unit && !seen.has(unit)) {
+      seen.add(unit);
+      result.push(unit);
+    }
+  }
+  for (const def of DEFAULT_UNITS) {
+    if (!seen.has(def)) {
+      seen.add(def);
+      result.push(def);
+    }
+  }
+  return result;
+}
+
+export async function createTransaction(input: {
+  type: TransactionType;
+  status: TransactionStatus;
+  amount: number;
+  date: string;
+  accountId: string;
+  toAccountId?: string;
+  categoryId?: string;
+  description: string;
+  quantity?: number;
+  unit?: string;
+  rawSms?: string;
+  note?: string;
+}): Promise<Transaction> {
+  const now = new Date().toISOString();
+  const quantity = input.quantity && input.quantity > 0 ? input.quantity : undefined;
+  const unitPrice = quantity ? Math.round(input.amount / quantity) : undefined;
+  const cleanDescription = input.description.trim();
+
+  const tx: Transaction = {
+    id: generateId(),
+    type: input.type,
+    status: input.status,
+    amount: Math.round(input.amount),
+    date: input.date || now,
+    accountId: input.accountId,
+    toAccountId: input.type === 'transfer' ? input.toAccountId : undefined,
+    categoryId: input.type === 'transfer' ? undefined : input.categoryId || undefined,
+    description: cleanDescription,
+    quantity,
+    unit: input.unit?.trim() || undefined,
+    unitPrice,
+    rawSms: input.rawSms?.trim() || undefined,
+    note: input.note?.trim() || undefined,
+    createdAt: now,
+    updatedAt: now,
+    syncStatus: 'local',
+  };
+
+  await db.transactions.add(tx);
+
+  if (tx.status === 'completed' && tx.type !== 'transfer' && cleanDescription) {
+    await upsertItemHistory({
+      title: cleanDescription,
+      categoryId: tx.categoryId,
+      unit: tx.unit,
+      quantity: tx.quantity,
+      amount: tx.amount,
+    });
+  }
+
+  return tx;
+}
+
+export async function updateTransaction(
+  id: string,
+  changes: Partial<
+    Pick<
+      Transaction,
+      | 'type'
+      | 'status'
+      | 'amount'
+      | 'date'
+      | 'accountId'
+      | 'toAccountId'
+      | 'categoryId'
+      | 'description'
+      | 'quantity'
+      | 'unit'
+      | 'note'
+    >
+  >
+): Promise<void> {
+  const existing = await db.transactions.get(id);
+  if (!existing) return;
+
+  const nextAmount = changes.amount ?? existing.amount;
+  const nextQuantity =
+    changes.quantity !== undefined
+      ? changes.quantity > 0
+        ? changes.quantity
+        : undefined
+      : existing.quantity;
+  const unitPrice = nextQuantity ? Math.round(nextAmount / nextQuantity) : undefined;
+  const nextDescription = (changes.description ?? existing.description).trim();
+  const nextStatus = changes.status ?? existing.status;
+  const nextType = changes.type ?? existing.type;
+  const nextCategoryId = changes.categoryId !== undefined ? changes.categoryId : existing.categoryId;
+  const nextUnit = changes.unit !== undefined ? changes.unit.trim() || undefined : existing.unit;
+
+  await db.transactions.update(id, {
+    ...changes,
+    description: nextDescription,
+    quantity: nextQuantity,
+    unit: nextUnit,
+    unitPrice,
+    updatedAt: new Date().toISOString(),
+    syncStatus: 'local',
+  });
+
+  if (nextStatus === 'completed' && nextType !== 'transfer' && nextDescription) {
+    await upsertItemHistory({
+      title: nextDescription,
+      categoryId: nextCategoryId,
+      unit: nextUnit,
+      quantity: nextQuantity,
+      amount: nextAmount,
+    });
+  }
+}
+
+export async function deleteTransaction(id: string): Promise<void> {
+  await db.transactions.delete(id);
 }
