@@ -14,6 +14,7 @@ import {
   YAxis,
 } from 'recharts';
 import {
+  AlertTriangle,
   ArrowDownRight,
   ArrowUpRight,
   BarChart3,
@@ -37,6 +38,7 @@ import {
   formatJalaliDate,
   formatNumber,
   formatToman,
+  getCurrentJalaliMonthRange,
   normalizePersianText,
   toPersianDigits,
 } from '../utils/format';
@@ -185,6 +187,8 @@ export default function ReportsView({
   // انتخاب کالا در نمودار تورم شخصی
   const [selectedItemKey, setSelectedItemKey] = useState<string>('');
 
+  const currentMonthRange = useMemo(() => getCurrentJalaliMonthRange(), []);
+
   const accountMap = useMemo(
     () => Object.fromEntries(accounts.map((a) => [a.id, a])),
     [accounts]
@@ -325,7 +329,6 @@ export default function ReportsView({
     const savingsRate =
       totalIncome > 0 ? Math.round(((totalIncome - totalExpense) / totalIncome) * 100) : null;
 
-    // محاسبه تعداد روزهای بازه برای میانگین خرج روزانه
     const now = new Date();
     let elapsedDays = 1;
     if (rangeBounds.start && rangeBounds.end) {
@@ -380,6 +383,26 @@ export default function ReportsView({
       expenseChangePct,
     };
   }, [filteredTransactions, rangeBounds, datePreset, previousPeriodComparison]);
+
+  // پایش سقف بودجه ماه جاری
+  const budgetItems = useMemo(() => {
+    const spentByCategory = new Map<string, number>();
+    for (const tx of transactions) {
+      if (tx.type !== 'expense' || !tx.categoryId) continue;
+      if (tx.date < currentMonthRange.start || tx.date > currentMonthRange.end) continue;
+      spentByCategory.set(tx.categoryId, (spentByCategory.get(tx.categoryId) ?? 0) + tx.amount);
+    }
+
+    return categories
+      .filter((c) => c.type === 'expense' && c.monthlyBudget && c.monthlyBudget > 0)
+      .map((cat) => {
+        const spent = spentByCategory.get(cat.id) ?? 0;
+        const budget = cat.monthlyBudget!;
+        const percent = Math.round((spent / budget) * 100);
+        return { cat, spent, budget, percent };
+      })
+      .sort((a, b) => b.percent - a.percent);
+  }, [transactions, categories, currentMonthRange]);
 
   // ۱. گزارش تفکیکی بر اساس «شرح‌ها» (با قابلیت Drill-down)
   const descriptionGroups = useMemo(() => {
@@ -601,7 +624,7 @@ export default function ReportsView({
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <Filter className="w-4 h-4 text-emerald-600" />
-            <h3 className="font-bold text-sm text-slate-800">فیلترهای گزارش‌گیری</h3>
+            <h3 className="font-bold text-sm text-slate-800">فیلترهای گزارش و تحلیل</h3>
             <span className="text-[11px] px-2 py-0.5 rounded-full bg-slate-100 text-slate-600">
               {toPersianDigits(filteredTransactions.length)} تراکنش
             </span>
@@ -1033,7 +1056,6 @@ export default function ReportsView({
                     </div>
                   </button>
 
-                  {/* Drill-down: ریز تراکنش‌های این شرح */}
                   {isExpanded && (
                     <div className="bg-slate-50/70 border-t border-slate-100 divide-y divide-slate-100">
                       {group.items.map((tx) => {
@@ -1104,7 +1126,6 @@ export default function ReportsView({
 
       {/* ردیف نمودارها: سهم دسته‌بندی‌ها + روند زمانی */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-        {/* سهم دسته‌بندی‌ها */}
         <section className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs space-y-4">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
@@ -1159,9 +1180,7 @@ export default function ReportsView({
                     <button
                       key={item.id}
                       type="button"
-                      onClick={() =>
-                        setCategoryFilter(isActiveCat ? 'all' : item.id)
-                      }
+                      onClick={() => setCategoryFilter(isActiveCat ? 'all' : item.id)}
                       className={`w-full flex items-center justify-between gap-2 text-xs px-2 py-1 rounded-lg transition-colors cursor-pointer ${
                         isActiveCat ? 'bg-emerald-50 ring-1 ring-emerald-300' : 'hover:bg-slate-50'
                       }`}
@@ -1188,7 +1207,6 @@ export default function ReportsView({
           )}
         </section>
 
-        {/* روند زمانی درآمد و هزینه */}
         <section className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs space-y-4">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
@@ -1243,9 +1261,57 @@ export default function ReportsView({
         </section>
       </div>
 
+      {/* پایش سقف بودجه ماه جاری (در صورت تعریف بودجه) */}
+      {budgetItems.length > 0 && (
+        <section className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs space-y-4">
+          <div className="flex items-center justify-between">
+            <h3 className="font-bold text-sm text-slate-800">
+              پایش سقف بودجه ({currentMonthRange.label})
+            </h3>
+            <span className="text-[11px] text-slate-400">قابل تنظیم در تب تنظیمات</span>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            {budgetItems.map(({ cat, spent, budget, percent }) => {
+              const isOver = percent >= 100;
+              const isWarning = percent >= 80 && percent < 100;
+              const barColor = isOver
+                ? 'bg-rose-500'
+                : isWarning
+                  ? 'bg-amber-500'
+                  : 'bg-emerald-500';
+
+              return (
+                <div key={cat.id} className="space-y-1.5">
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <span className="font-medium text-slate-800 flex items-center gap-1.5">
+                      {cat.name}
+                      {isOver && (
+                        <span className="inline-flex items-center gap-0.5 text-[10px] text-rose-600 bg-rose-50 px-1.5 py-0.5 rounded-md font-bold">
+                          <AlertTriangle className="w-3 h-3" />
+                          عبور از سقف
+                        </span>
+                      )}
+                    </span>
+                    <span className={`text-slate-600 ${privacyMode ? 'blur-sm select-none' : ''}`}>
+                      {formatNumber(spent)} از {formatToman(budget)} ({toPersianDigits(percent)}٪)
+                    </span>
+                  </div>
+                  <div className="h-2 rounded-full bg-slate-100 overflow-hidden">
+                    <div
+                      className={`h-full rounded-full transition-all ${barColor}`}
+                      style={{ width: `${Math.min(percent, 100)}%` }}
+                    />
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
       {/* ردیف دوم: تفکیک به ازای حساب‌ها + نمودار تورم شخصی */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-        {/* تفکیک بر اساس حساب / کارت */}
         <section className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs space-y-4">
           <div className="flex items-center gap-2">
             <Wallet className="w-4 h-4 text-indigo-600" />
@@ -1296,7 +1362,6 @@ export default function ReportsView({
           )}
         </section>
 
-        {/* نمودار تورم شخصی (قیمت واحد) */}
         <section className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
