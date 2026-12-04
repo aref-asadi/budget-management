@@ -10,6 +10,14 @@ export interface FamilyGroup {
   created_at: string;
 }
 
+export interface FamilyMember {
+  user_id: string;
+  email: string;
+  display_name: string;
+  role: 'owner' | 'member';
+  joined_at: string;
+}
+
 export interface SyncReport {
   pushed: number;
   pulled: number;
@@ -19,6 +27,13 @@ export interface SyncReport {
 
 const ACTIVE_FAMILY_KEY = 'hesabyar_active_family_id';
 const LAST_SYNC_KEY = 'hesabyar_last_sync_at';
+
+function formatSupabaseError(message: string): string {
+  if (message.toLowerCase().includes('permission denied')) {
+    return `${message} — برای رفع این خطا، اسکریپت به‌روزرسانی‌شده supabase/schema.sql (بخش GRANT ها) را در SQL Editor داشبورد Supabase اجرا کنید.`;
+  }
+  return message;
+}
 
 export function getStoredFamilyId(): string | null {
   return localStorage.getItem(ACTIVE_FAMILY_KEY);
@@ -42,8 +57,40 @@ export async function fetchUserFamilies(): Promise<FamilyGroup[]> {
     .select('id, name, invite_code, created_by, created_at')
     .order('created_at', { ascending: true });
 
-  if (error) throw new Error(error.message);
+  if (error) throw new Error(formatSupabaseError(error.message));
   return (data ?? []) as FamilyGroup[];
+}
+
+export async function fetchFamilyMembers(familyId: string): Promise<FamilyMember[]> {
+  const supabase = getSupabaseClient();
+  if (!supabase) return [];
+
+  const { data, error } = await supabase.rpc('get_family_members', {
+    target_family_id: familyId,
+  });
+
+  if (error) {
+    // در صورت اجرا نشدن نسخه جدید schema.sql، از جدول family_members حداقل تعداد اعضا را برمی‌گردانیم
+    const fallback = await supabase
+      .from('family_members')
+      .select('user_id, role, joined_at')
+      .eq('family_id', familyId)
+      .order('joined_at', { ascending: true });
+
+    if (fallback.error) {
+      throw new Error(formatSupabaseError(error.message));
+    }
+
+    return (fallback.data ?? []).map((row) => ({
+      user_id: row.user_id as string,
+      email: '',
+      display_name: 'عضو گروه',
+      role: row.role as 'owner' | 'member',
+      joined_at: row.joined_at as string,
+    }));
+  }
+
+  return (data ?? []) as FamilyMember[];
 }
 
 export async function createFamilyGroup(name: string): Promise<FamilyGroup> {
@@ -54,7 +101,7 @@ export async function createFamilyGroup(name: string): Promise<FamilyGroup> {
     family_name: name.trim(),
   });
 
-  if (error) throw new Error(error.message);
+  if (error) throw new Error(formatSupabaseError(error.message));
   const family = data as FamilyGroup;
   setStoredFamilyId(family.id);
   return family;
@@ -68,10 +115,48 @@ export async function joinFamilyByCode(code: string): Promise<FamilyGroup> {
     code: code.trim(),
   });
 
-  if (error) throw new Error(error.message);
+  if (error) throw new Error(formatSupabaseError(error.message));
   const family = data as FamilyGroup;
   setStoredFamilyId(family.id);
   return family;
+}
+
+export async function leaveFamilyGroup(familyId: string): Promise<void> {
+  const supabase = getSupabaseClient();
+  if (!supabase) throw new Error('تنظیمات Supabase انجام نشده است.');
+
+  const { error } = await supabase.rpc('leave_family_group', {
+    target_family_id: familyId,
+  });
+
+  if (error) throw new Error(formatSupabaseError(error.message));
+  if (getStoredFamilyId() === familyId) {
+    setStoredFamilyId(null);
+  }
+}
+
+export async function removeFamilyMember(familyId: string, userId: string): Promise<void> {
+  const supabase = getSupabaseClient();
+  if (!supabase) throw new Error('تنظیمات Supabase انجام نشده است.');
+
+  const { error } = await supabase.rpc('remove_family_member', {
+    target_family_id: familyId,
+    target_user_id: userId,
+  });
+
+  if (error) throw new Error(formatSupabaseError(error.message));
+}
+
+export async function regenerateInviteCode(familyId: string): Promise<string> {
+  const supabase = getSupabaseClient();
+  if (!supabase) throw new Error('تنظیمات Supabase انجام نشده است.');
+
+  const { data, error } = await supabase.rpc('regenerate_invite_code', {
+    target_family_id: familyId,
+  });
+
+  if (error) throw new Error(formatSupabaseError(error.message));
+  return String(data);
 }
 
 interface RemoteAccountRow {
@@ -157,7 +242,7 @@ export async function syncWithSupabase(familyId: string): Promise<SyncReport> {
     }));
 
     const { error } = await supabase.from('accounts').upsert(rows, { onConflict: 'id' });
-    if (error) throw new Error(`خطا در ارسال حساب‌ها: ${error.message}`);
+    if (error) throw new Error(`خطا در ارسال حساب‌ها: ${formatSupabaseError(error.message)}`);
 
     for (const acc of dirtyAccounts) {
       if (acc.syncStatus === 'pending_delete') {
@@ -189,7 +274,7 @@ export async function syncWithSupabase(familyId: string): Promise<SyncReport> {
     }));
 
     const { error } = await supabase.from('categories').upsert(rows, { onConflict: 'id' });
-    if (error) throw new Error(`خطا در ارسال دسته‌بندی‌ها: ${error.message}`);
+    if (error) throw new Error(`خطا در ارسال دسته‌بندی‌ها: ${formatSupabaseError(error.message)}`);
 
     for (const cat of dirtyCategories) {
       if (cat.syncStatus === 'pending_delete') {
@@ -229,7 +314,7 @@ export async function syncWithSupabase(familyId: string): Promise<SyncReport> {
     }));
 
     const { error } = await supabase.from('transactions').upsert(rows, { onConflict: 'id' });
-    if (error) throw new Error(`خطا در ارسال تراکنش‌ها: ${error.message}`);
+    if (error) throw new Error(`خطا در ارسال تراکنش‌ها: ${formatSupabaseError(error.message)}`);
 
     for (const tx of dirtyTransactions) {
       if (tx.syncStatus === 'pending_delete') {
@@ -252,9 +337,9 @@ export async function syncWithSupabase(familyId: string): Promise<SyncReport> {
     supabase.from('transactions').select('*').eq('family_id', familyId),
   ]);
 
-  if (accRes.error) throw new Error(`خطا در دریافت حساب‌ها: ${accRes.error.message}`);
-  if (catRes.error) throw new Error(`خطا در دریافت دسته‌بندی‌ها: ${catRes.error.message}`);
-  if (txRes.error) throw new Error(`خطا در دریافت تراکنش‌ها: ${txRes.error.message}`);
+  if (accRes.error) throw new Error(`خطا در دریافت حساب‌ها: ${formatSupabaseError(accRes.error.message)}`);
+  if (catRes.error) throw new Error(`خطا در دریافت دسته‌بندی‌ها: ${formatSupabaseError(catRes.error.message)}`);
+  if (txRes.error) throw new Error(`خطا در دریافت تراکنش‌ها: ${formatSupabaseError(txRes.error.message)}`);
 
   const remoteAccounts = (accRes.data ?? []) as RemoteAccountRow[];
   for (const r of remoteAccounts) {

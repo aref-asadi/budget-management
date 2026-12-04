@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Cloud, Eye, EyeOff, ShieldCheck, SlidersHorizontal, Tag } from 'lucide-react';
 import type { Account, Category, Transaction } from '../types/finance';
 import {
@@ -11,6 +11,8 @@ import BackupSection from './BackupSection';
 import CloudSyncSection from './CloudSyncSection';
 import AndroidSmsSection from './AndroidSmsSection';
 
+export type SettingsTab = 'categories' | 'general' | 'backup' | 'sync';
+
 interface SettingsViewProps {
   accounts: Account[];
   categories: Category[];
@@ -19,9 +21,10 @@ interface SettingsViewProps {
   onTogglePrivacyMode: () => void;
   isOnline: boolean;
   pendingLocalChanges: number;
+  initialSubTab?: SettingsTab;
+  initialInviteCode?: string;
+  onClearInitialInviteCode?: () => void;
 }
-
-type SettingsTab = 'categories' | 'general' | 'backup' | 'sync';
 
 const DEFAULT_CURRENCY_KEY = 'hesabyar_default_currency';
 
@@ -40,14 +43,23 @@ export default function SettingsView({
   onTogglePrivacyMode,
   isOnline,
   pendingLocalChanges,
+  initialSubTab,
+  initialInviteCode,
+  onClearInitialInviteCode,
 }: SettingsViewProps) {
-  const [activeSubTab, setActiveSubTab] = useState<SettingsTab>('categories');
+  const [activeSubTab, setActiveSubTab] = useState<SettingsTab>(initialSubTab ?? 'categories');
   const [defaultCurrency, setDefaultCurrency] = useState<'toman' | 'rial'>(() =>
     localStorage.getItem(DEFAULT_CURRENCY_KEY) === 'rial' ? 'rial' : 'toman'
   );
   const [defaultCalendar, setDefaultCalendar] = useState<CalendarMode>(() =>
     getStoredCalendarMode()
   );
+
+  useEffect(() => {
+    if (initialSubTab) {
+      setActiveSubTab(initialSubTab);
+    }
+  }, [initialSubTab]);
 
   const handleCurrencyChange = (next: 'toman' | 'rial') => {
     setDefaultCurrency(next);
@@ -206,6 +218,8 @@ export default function SettingsView({
         <CloudSyncSection
           isOnline={isOnline}
           pendingLocalChanges={pendingLocalChanges}
+          initialInviteCode={initialInviteCode}
+          onClearInitialInviteCode={onClearInitialInviteCode}
         />
       )}
     </div>
