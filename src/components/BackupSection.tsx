@@ -25,20 +25,30 @@ export default function BackupSection({
 
   const handleExportJson = async () => {
     await exportBackupJson();
-    setMessage({ type: 'success', text: 'فایل پشتیبان کامل (JSON) دانلود شد.' });
+    setMessage({ type: 'success', text: 'فایل پشتیبان کامل با موفقیت ذخیره شد.' });
   };
 
   const handleExportCsv = () => {
     exportTransactionsCsv(transactions, accounts, categories);
     setMessage({
       type: 'success',
-      text: 'خروجی اکسل (CSV با پشتیبانی کامل فارسی) دانلود شد.',
+      text: 'فایل اکسل تراکنش‌ها (CSV با پشتیبانی فارسی) دانلود شد.',
     });
   };
 
   const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+
+    if (
+      restoreMode === 'replace' &&
+      !window.confirm(
+        'در حالت جایگزینی کامل، تمام اطلاعات فعلی پاک شده و با فایل پشتیبان جایگزین می‌شود. آیا مطمئن هستید؟'
+      )
+    ) {
+      if (fileInputRef.current) fileInputRef.current.value = '';
+      return;
+    }
 
     try {
       const text = await file.text();
@@ -68,8 +78,8 @@ export default function BackupSection({
         <div>
           <h3 className="font-bold text-base text-slate-800">پشتیبان‌گیری و خروجی اکسل</h3>
           <p className="text-xs text-slate-500 mt-0.5 leading-relaxed">
-            چون اطلاعات روی دستگاه شما ذخیره می‌شود، هر از گاهی فایل JSON پشتیبان بگیرید تا در
-            صورت پاک شدن کش مرورگر یا تغییر گوشی، تمام سوابق قابل بازیابی باشد.
+            پیشنهاد می‌شود هر از گاهی از اطلاعات خود نسخه پشتیبان بگیرید تا هنگام تعویض گوشی یا
+            دستگاه، تمام سوابق مالی شما قابل بازیابی باشد.
           </p>
         </div>
       </div>
@@ -93,7 +103,7 @@ export default function BackupSection({
           className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-medium cursor-pointer"
         >
           <Download className="w-4 h-4" />
-          <span>دانلود بکاپ کامل (JSON)</span>
+          <span>ذخیره فایل پشتیبان (JSON)</span>
         </button>
 
         <button
@@ -106,46 +116,54 @@ export default function BackupSection({
         </button>
       </div>
 
-      <div className="pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-2 text-xs text-slate-600">
-          <span>حالت بازیابی:</span>
-          <label className="inline-flex items-center gap-1 cursor-pointer">
+      <div className="pt-3 border-t border-slate-100 space-y-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3 text-xs text-slate-600">
+            <span>حالت بازیابی:</span>
+            <label className="inline-flex items-center gap-1 cursor-pointer">
+              <input
+                type="radio"
+                name="restoreMode"
+                checked={restoreMode === 'merge'}
+                onChange={() => setRestoreMode('merge')}
+              />
+              <span>ادغام با اطلاعات فعلی</span>
+            </label>
+            <label className="inline-flex items-center gap-1 cursor-pointer">
+              <input
+                type="radio"
+                name="restoreMode"
+                checked={restoreMode === 'replace'}
+                onChange={() => setRestoreMode('replace')}
+              />
+              <span>جایگزینی کامل</span>
+            </label>
+          </div>
+
+          <div>
             <input
-              type="radio"
-              name="restoreMode"
-              checked={restoreMode === 'merge'}
-              onChange={() => setRestoreMode('merge')}
+              ref={fileInputRef}
+              type="file"
+              accept="application/json,.json"
+              onChange={handleImportFile}
+              className="hidden"
             />
-            <span>ادغام با فعلی</span>
-          </label>
-          <label className="inline-flex items-center gap-1 cursor-pointer">
-            <input
-              type="radio"
-              name="restoreMode"
-              checked={restoreMode === 'replace'}
-              onChange={() => setRestoreMode('replace')}
-            />
-            <span>جایگزینی کامل</span>
-          </label>
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-300 hover:bg-slate-50 text-slate-700 text-xs font-medium cursor-pointer"
+            >
+              <Upload className="w-4 h-4" />
+              <span>بازیابی از فایل پشتیبان</span>
+            </button>
+          </div>
         </div>
 
-        <div>
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept="application/json,.json"
-            onChange={handleImportFile}
-            className="hidden"
-          />
-          <button
-            type="button"
-            onClick={() => fileInputRef.current?.click()}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-300 hover:bg-slate-50 text-slate-700 text-xs font-medium cursor-pointer"
-          >
-            <Upload className="w-4 h-4" />
-            <span>بازیابی از فایل JSON</span>
-          </button>
-        </div>
+        {restoreMode === 'replace' && (
+          <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2">
+            توجه: در حالت «جایگزینی کامل»، اطلاعات فعلی شما پیش از بازیابی پاک می‌شود.
+          </p>
+        )}
       </div>
     </section>
   );

@@ -31,15 +31,14 @@ import { getStoredFamilyId, syncWithSupabase } from './services/syncEngine';
 import { getSupabaseClient } from './services/supabaseClient';
 import { initAndroidSmsBridge } from './services/androidSmsBridge';
 import AccountsView from './components/AccountsView';
-import CategoriesView from './components/CategoriesView';
 import TransactionForm from './components/TransactionForm';
 import InboxView from './components/InboxView';
 import AnalyticsDashboard from './components/AnalyticsDashboard';
-import BackupSection from './components/BackupSection';
-import CloudSyncSection from './components/CloudSyncSection';
-import AndroidSmsSection from './components/AndroidSmsSection';
+import SettingsView from './components/SettingsView';
 
 type TabId = 'dashboard' | 'add' | 'inbox' | 'accounts' | 'settings';
+
+const PRIVACY_MODE_KEY = 'hesabyar_privacy_mode';
 
 const NAV_ITEMS: { id: TabId; label: string; icon: typeof LayoutDashboard }[] = [
   { id: 'dashboard', label: 'داشبورد', icon: LayoutDashboard },
@@ -51,16 +50,27 @@ const NAV_ITEMS: { id: TabId; label: string; icon: typeof LayoutDashboard }[] = 
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<TabId>('dashboard');
-  const [privacyMode, setPrivacyMode] = useState(false);
+  const [privacyMode, setPrivacyMode] = useState(
+    () => localStorage.getItem(PRIVACY_MODE_KEY) === 'true'
+  );
   const [isOnline, setIsOnline] = useState(navigator.onLine);
   const [dbReady, setDbReady] = useState(false);
   const [incomingSms, setIncomingSms] = useState<string | undefined>(undefined);
+  const [confirmDeleteTxId, setConfirmDeleteTxId] = useState<string | null>(null);
+
+  const togglePrivacyMode = () => {
+    setPrivacyMode((prev) => {
+      const next = !prev;
+      localStorage.setItem(PRIVACY_MODE_KEY, String(next));
+      return next;
+    });
+  };
 
   useEffect(() => {
     seedInitialData().then(() => setDbReady(true));
   }, []);
 
-  // دریافت خودکار پیامک از طریق پارامتر URL (برای Web Share یا MacroDroid/Shortcuts)
+  // دریافت خودکار پیامک از طریق پارامتر URL (برای Web Share یا اتوماسیون)
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const sharedText = params.get('sms') || params.get('text') || params.get('title');
@@ -235,7 +245,7 @@ export default function App() {
               </>
             )}
           </span>
-          <span>نسخه ۱.۰</span>
+          <span>نسخه ۱.۱</span>
         </div>
       </aside>
 
@@ -264,7 +274,7 @@ export default function App() {
             </span>
 
             <button
-              onClick={() => setPrivacyMode((prev) => !prev)}
+              onClick={togglePrivacyMode}
               title={privacyMode ? 'نمایش مبالغ' : 'مخفی کردن مبالغ'}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-medium text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer"
             >
@@ -361,86 +371,114 @@ export default function App() {
                     {recentTransactions.map((tx) => {
                       const acc = accountMap[tx.accountId];
                       const cat = tx.categoryId ? categoryMap[tx.categoryId] : undefined;
+                      const isConfirmingDelete = confirmDeleteTxId === tx.id;
                       return (
-                        <div
-                          key={tx.id}
-                          className="px-4 py-3 flex items-center justify-between gap-3 hover:bg-slate-50/70"
-                        >
-                          <div className="flex items-center gap-3 min-w-0">
-                            <span
-                              className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
-                                tx.type === 'income'
-                                  ? 'bg-emerald-50 text-emerald-600'
-                                  : tx.type === 'transfer'
-                                    ? 'bg-sky-50 text-sky-600'
-                                    : 'bg-rose-50 text-rose-600'
-                              }`}
-                            >
-                              {tx.type === 'income' ? (
-                                <ArrowDownLeft className="w-4 h-4" />
-                              ) : tx.type === 'transfer' ? (
-                                <ArrowLeftRight className="w-4 h-4" />
-                              ) : (
-                                <ArrowUpRight className="w-4 h-4" />
-                              )}
-                            </span>
+                        <div key={tx.id} className="px-4 py-3 hover:bg-slate-50/70 space-y-2">
+                          <div className="flex items-center justify-between gap-3">
+                            <div className="flex items-center gap-3 min-w-0">
+                              <span
+                                className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
+                                  tx.type === 'income'
+                                    ? 'bg-emerald-50 text-emerald-600'
+                                    : tx.type === 'transfer'
+                                      ? 'bg-sky-50 text-sky-600'
+                                      : 'bg-rose-50 text-rose-600'
+                                }`}
+                              >
+                                {tx.type === 'income' ? (
+                                  <ArrowDownLeft className="w-4 h-4" />
+                                ) : tx.type === 'transfer' ? (
+                                  <ArrowLeftRight className="w-4 h-4" />
+                                ) : (
+                                  <ArrowUpRight className="w-4 h-4" />
+                                )}
+                              </span>
 
-                            <div className="min-w-0">
-                              <div className="flex items-center gap-2">
-                                <p className="text-sm font-medium text-slate-800 truncate">
-                                  {tx.description}
+                              <div className="min-w-0">
+                                <div className="flex items-center gap-2">
+                                  <p className="text-sm font-medium text-slate-800 truncate">
+                                    {tx.description}
+                                  </p>
+                                  {tx.status === 'pending' && (
+                                    <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 font-medium">
+                                      معلق
+                                    </span>
+                                  )}
+                                </div>
+                                <p className="text-[11px] text-slate-500 truncate">
+                                  {cat ? `${cat.name} • ` : ''}
+                                  {acc?.name ?? ''}
+                                  {tx.quantity
+                                    ? ` • ${toPersianDigits(tx.quantity)} ${tx.unit ?? ''}`
+                                    : ''}
+                                  {' • '}
+                                  {formatJalaliDateTime(tx.date)}
                                 </p>
-                                {tx.status === 'pending' && (
-                                  <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 font-medium">
-                                    معلق
-                                  </span>
+                              </div>
+                            </div>
+
+                            <div className="flex items-center gap-2 shrink-0">
+                              <div className="text-left">
+                                <p
+                                  className={`text-sm font-bold ${
+                                    tx.type === 'income'
+                                      ? 'text-emerald-600'
+                                      : tx.type === 'transfer'
+                                        ? 'text-sky-600'
+                                        : 'text-slate-900'
+                                  } ${privacyMode ? 'blur-md select-none' : ''}`}
+                                >
+                                  {tx.type === 'income' ? '+' : tx.type === 'expense' ? '−' : ''}{' '}
+                                  {formatToman(tx.amount)}
+                                </p>
+                                {tx.unitPrice && tx.unit && (
+                                  <p
+                                    className={`text-[10px] text-slate-400 ${
+                                      privacyMode ? 'blur-sm select-none' : ''
+                                    }`}
+                                  >
+                                    هر {tx.unit} {formatToman(tx.unitPrice)}
+                                  </p>
                                 )}
                               </div>
-                              <p className="text-[11px] text-slate-500 truncate">
-                                {cat ? `${cat.name} • ` : ''}
-                                {acc?.name ?? ''}
-                                {tx.quantity
-                                  ? ` • ${toPersianDigits(tx.quantity)} ${tx.unit ?? ''}`
-                                  : ''}
-                                {' • '}
-                                {formatJalaliDateTime(tx.date)}
-                              </p>
-                            </div>
-                          </div>
 
-                          <div className="flex items-center gap-2 shrink-0">
-                            <div className="text-left">
-                              <p
-                                className={`text-sm font-bold ${
-                                  tx.type === 'income'
-                                    ? 'text-emerald-600'
-                                    : tx.type === 'transfer'
-                                      ? 'text-sky-600'
-                                      : 'text-slate-900'
-                                } ${privacyMode ? 'blur-md select-none' : ''}`}
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setConfirmDeleteTxId(isConfirmingDelete ? null : tx.id)
+                                }
+                                title="حذف تراکنش"
+                                className="p-1.5 rounded-lg text-slate-300 hover:text-rose-600 hover:bg-rose-50 cursor-pointer"
                               >
-                                {tx.type === 'income' ? '+' : tx.type === 'expense' ? '−' : ''}{' '}
-                                {formatToman(tx.amount)}
-                              </p>
-                              {tx.unitPrice && tx.unit && (
-                                <p
-                                  className={`text-[10px] text-slate-400 ${
-                                    privacyMode ? 'blur-sm select-none' : ''
-                                  }`}
-                                >
-                                  هر {tx.unit} {formatToman(tx.unitPrice)}
-                                </p>
-                              )}
+                                <Trash2 className="w-4 h-4" />
+                              </button>
                             </div>
-
-                            <button
-                              onClick={() => deleteTransaction(tx.id)}
-                              title="حذف تراکنش"
-                              className="p-1.5 rounded-lg text-slate-300 hover:text-rose-600 hover:bg-rose-50 cursor-pointer"
-                            >
-                              <Trash2 className="w-4 h-4" />
-                            </button>
                           </div>
+
+                          {isConfirmingDelete && (
+                            <div className="flex flex-wrap items-center justify-between gap-2 bg-rose-50 border border-rose-200 rounded-xl px-3 py-2 text-xs text-rose-900">
+                              <span>تراکنش «{tx.description}» حذف شود؟</span>
+                              <div className="flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmDeleteTxId(null)}
+                                  className="px-2.5 py-1 rounded-lg bg-white border border-rose-200 text-slate-700 cursor-pointer"
+                                >
+                                  انصراف
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={async () => {
+                                    await deleteTransaction(tx.id);
+                                    setConfirmDeleteTxId(null);
+                                  }}
+                                  className="px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-medium cursor-pointer"
+                                >
+                                  بله، حذف شود
+                                </button>
+                              </div>
+                            </div>
+                          )}
                         </div>
                       );
                     })}
@@ -465,19 +503,15 @@ export default function App() {
           ) : activeTab === 'accounts' ? (
             <AccountsView accounts={accounts} balances={balances} privacyMode={privacyMode} />
           ) : (
-            <div className="space-y-6">
-              <AndroidSmsSection />
-              <CloudSyncSection
-                isOnline={isOnline}
-                pendingLocalChanges={pendingLocalChanges}
-              />
-              <BackupSection
-                accounts={accounts}
-                categories={categories}
-                transactions={transactions}
-              />
-              <CategoriesView categories={categories} privacyMode={privacyMode} />
-            </div>
+            <SettingsView
+              accounts={accounts}
+              categories={categories}
+              transactions={transactions}
+              privacyMode={privacyMode}
+              onTogglePrivacyMode={togglePrivacyMode}
+              isOnline={isOnline}
+              pendingLocalChanges={pendingLocalChanges}
+            />
           )}
         </main>
       </div>

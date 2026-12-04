@@ -25,6 +25,84 @@ export function parseNumericInput(raw: string): number {
   return Number.isFinite(parsed) ? parsed : 0;
 }
 
+export function formatAmountInput(raw: string): string {
+  const digits = toEnglishDigits(raw)
+    .replace(/\D/g, '')
+    .replace(/^0+(?=\d)/, '');
+  if (!digits) return '';
+  return digits.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+}
+
+const PERSIAN_ONES = ['', 'یک', 'دو', 'سه', 'چهار', 'پنج', 'شش', 'هفت', 'هشت', 'نه'];
+const PERSIAN_TEENS = [
+  'ده',
+  'یازده',
+  'دوازده',
+  'سیزده',
+  'چهارده',
+  'پانزده',
+  'شانزده',
+  'هفده',
+  'هجده',
+  'نوزده',
+];
+const PERSIAN_TENS = ['', '', 'بیست', 'سی', 'چهل', 'پنجاه', 'شصت', 'هفتاد', 'هشتاد', 'نود'];
+const PERSIAN_HUNDREDS = [
+  '',
+  'صد',
+  'دویست',
+  'سیصد',
+  'چهارصد',
+  'پانصد',
+  'ششصد',
+  'هفتصد',
+  'هشتصد',
+  'نهصد',
+];
+const PERSIAN_SCALES = ['', 'هزار', 'میلیون', 'میلیارد', 'تریلیون'];
+
+function threeDigitsToPersianWords(n: number): string {
+  const parts: string[] = [];
+  const hundreds = Math.floor(n / 100);
+  const remainder = n % 100;
+
+  if (hundreds > 0) parts.push(PERSIAN_HUNDREDS[hundreds]);
+  if (remainder >= 10 && remainder < 20) {
+    parts.push(PERSIAN_TEENS[remainder - 10]);
+  } else {
+    const tens = Math.floor(remainder / 10);
+    const ones = remainder % 10;
+    if (tens > 0) parts.push(PERSIAN_TENS[tens]);
+    if (ones > 0) parts.push(PERSIAN_ONES[ones]);
+  }
+
+  return parts.join(' و ');
+}
+
+export function numberToPersianWords(value: number): string {
+  const rounded = Math.round(value);
+  if (!Number.isFinite(rounded) || rounded === 0) return 'صفر';
+
+  const isNegative = rounded < 0;
+  let remaining = Math.abs(rounded);
+  const groups: string[] = [];
+  let scaleIndex = 0;
+
+  while (remaining > 0 && scaleIndex < PERSIAN_SCALES.length) {
+    const chunk = remaining % 1000;
+    if (chunk > 0) {
+      const words = threeDigitsToPersianWords(chunk);
+      const scale = PERSIAN_SCALES[scaleIndex];
+      groups.unshift(scale ? `${words} ${scale}` : words);
+    }
+    remaining = Math.floor(remaining / 1000);
+    scaleIndex += 1;
+  }
+
+  const result = groups.join(' و ');
+  return isNegative ? `منفی ${result}` : result;
+}
+
 export function formatNumber(value: number): string {
   const formatted = new Intl.NumberFormat('fa-IR').format(Math.round(value));
   return formatted;

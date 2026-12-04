@@ -41,6 +41,7 @@ export default function InboxView({
   );
 
   const [activeId, setActiveId] = useState<string | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [description, setDescription] = useState('');
   const [categoryId, setCategoryId] = useState('');
   const [quantityInput, setQuantityInput] = useState('');
@@ -65,6 +66,7 @@ export default function InboxView({
   }, [description, activeId]);
 
   const openEditor = (tx: Transaction) => {
+    setConfirmDeleteId(null);
     setActiveId(tx.id);
     setDescription(tx.description === 'تراکنش بدون شرح' ? '' : tx.description);
     setCategoryId(tx.categoryId ?? '');
@@ -116,6 +118,7 @@ export default function InboxView({
       <div className="space-y-3">
         {pendingTransactions.map((tx) => {
           const isEditing = activeId === tx.id;
+          const isConfirmingDelete = confirmDeleteId === tx.id;
           const acc = accountMap[tx.accountId];
           const availableCategories = categories.filter(
             (c) => c.type === (tx.type === 'income' ? 'income' : 'expense')
@@ -160,7 +163,7 @@ export default function InboxView({
                   </button>
                   <button
                     type="button"
-                    onClick={() => deleteTransaction(tx.id)}
+                    onClick={() => setConfirmDeleteId(isConfirmingDelete ? null : tx.id)}
                     title="حذف"
                     className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 cursor-pointer"
                   >
@@ -168,6 +171,31 @@ export default function InboxView({
                   </button>
                 </div>
               </div>
+
+              {isConfirmingDelete && (
+                <div className="mx-4 mb-3 px-3 py-2 rounded-xl bg-rose-50 border border-rose-200 flex flex-wrap items-center justify-between gap-2 text-xs text-rose-900">
+                  <span>این تراکنش معلق حذف شود؟</span>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDeleteId(null)}
+                      className="px-2.5 py-1 rounded-lg bg-white border border-rose-200 text-slate-700 cursor-pointer"
+                    >
+                      انصراف
+                    </button>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await deleteTransaction(tx.id);
+                        setConfirmDeleteId(null);
+                      }}
+                      className="px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-medium cursor-pointer"
+                    >
+                      بله، حذف شود
+                    </button>
+                  </div>
+                </div>
+              )}
 
               {tx.rawSms && (
                 <div className="mx-4 mb-3 p-2.5 rounded-xl bg-slate-50 border border-slate-100 text-[11px] text-slate-600 whitespace-pre-line">
