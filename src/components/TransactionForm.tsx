@@ -22,8 +22,10 @@ import {
   searchItemHistory,
 } from '../db/database';
 import {
+  formatAmountInput,
   formatJalaliDateTime,
   formatToman,
+  numberToPersianWords,
   parseNumericInput,
   rialToToman,
   toPersianDigits,
@@ -40,6 +42,12 @@ interface TransactionFormProps {
   initialSmsText?: string;
   onClearInitialSms?: () => void;
   onSaved?: (status: TransactionStatus) => void;
+}
+
+const DEFAULT_CURRENCY_KEY = 'hesabyar_default_currency';
+
+function getStoredDefaultCurrency(): 'toman' | 'rial' {
+  return localStorage.getItem(DEFAULT_CURRENCY_KEY) === 'rial' ? 'rial' : 'toman';
 }
 
 function toLocalDateTimeInputValue(date: Date): string {
@@ -59,7 +67,9 @@ export default function TransactionForm({
   const activeAccounts = useMemo(() => accounts.filter((a) => !a.isArchived), [accounts]);
 
   const [type, setType] = useState<TransactionType>('expense');
-  const [currencyMode, setCurrencyMode] = useState<'toman' | 'rial'>('toman');
+  const [currencyMode, setCurrencyMode] = useState<'toman' | 'rial'>(() =>
+    getStoredDefaultCurrency()
+  );
   const [amountInput, setAmountInput] = useState('');
   const [accountId, setAccountId] = useState('');
   const [toAccountId, setToAccountId] = useState('');
@@ -114,7 +124,7 @@ export default function TransactionForm({
     };
   }, [description, type]);
 
-  // تحلیل خودکار اگر متن پیامک از طریق Share یا لینک (MacroDroid) رسیده باشد
+  // تحلیل خودکار اگر متن پیامک از طریق Share یا لینک رسیده باشد
   useEffect(() => {
     if (initialSmsText && initialSmsText.trim()) {
       setSmsOpen(true);
@@ -148,7 +158,7 @@ export default function TransactionForm({
     }
     if (result.amountToman) {
       setCurrencyMode('toman');
-      setAmountInput(String(result.amountToman));
+      setAmountInput(formatAmountInput(String(result.amountToman)));
     }
     if (result.matchedAccountId) {
       setAccountId(result.matchedAccountId);
@@ -180,7 +190,7 @@ export default function TransactionForm({
     if (item.lastQuantity && !quantityInput) setQuantityInput(String(item.lastQuantity));
     if (item.lastAmount && !amountInput) {
       setCurrencyMode('toman');
-      setAmountInput(String(item.lastAmount));
+      setAmountInput(formatAmountInput(String(item.lastAmount)));
     }
     setShowSuggestions(false);
   };
@@ -332,7 +342,7 @@ export default function TransactionForm({
                     </span>
                   )}
                   <span className="px-2 py-0.5 rounded-md bg-white border border-indigo-200">
-                    {smsResult.type === 'income' ? 'واریز (ورودی)' : 'برداشت (هزینه)'}
+                    {smsResult.type === 'income' ? 'واریز (درآمد)' : 'برداشت (هزینه)'}
                   </span>
                   {smsResult.amountToman && (
                     <span className="px-2 py-0.5 rounded-md bg-white border border-indigo-200 font-bold">
@@ -414,7 +424,7 @@ export default function TransactionForm({
             }`}
           >
             <ArrowDownLeft className="w-4 h-4" />
-            <span>درآمد / ورودی</span>
+            <span>درآمد</span>
           </button>
 
           <button
@@ -464,15 +474,22 @@ export default function TransactionForm({
               type="text"
               inputMode="numeric"
               value={amountInput}
-              onChange={(e) => setAmountInput(e.target.value)}
-              placeholder={currencyMode === 'rial' ? 'مثلاً 2500000' : 'مثلاً 250000'}
+              onChange={(e) => setAmountInput(formatAmountInput(e.target.value))}
+              placeholder={currencyMode === 'rial' ? 'مثلاً 2,500,000' : 'مثلاً 250,000'}
               dir="ltr"
               className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-base font-bold text-left focus:outline-none focus:ring-2 focus:ring-emerald-500"
             />
-            {rawNumericAmount > 0 && (
-              <p className="text-[11px] text-slate-500 mt-1">
-                معادل ذخیره: <span className="font-bold text-slate-700">{formatToman(amountToman)}</span>
-              </p>
+            {amountToman > 0 && (
+              <div className="mt-1 space-y-0.5">
+                {currencyMode === 'rial' && (
+                  <p className="text-[11px] text-slate-500">
+                    معادل ذخیره: <span className="font-bold text-slate-700">{formatToman(amountToman)}</span>
+                  </p>
+                )}
+                <p className="text-[11px] text-emerald-700 font-medium">
+                  {numberToPersianWords(amountToman)} تومان
+                </p>
+              </div>
             )}
           </div>
 

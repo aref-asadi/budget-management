@@ -5,6 +5,8 @@ import {
   CloudOff,
   Copy,
   Check,
+  ChevronDown,
+  ChevronUp,
   LogOut,
   RefreshCw,
   Users,
@@ -41,6 +43,7 @@ export default function CloudSyncSection({
   const [config, setConfig] = useState(() => getSupabaseConfig());
   const [urlInput, setUrlInput] = useState(config.url);
   const [keyInput, setKeyInput] = useState(config.anonKey);
+  const [showAdvancedConfig, setShowAdvancedConfig] = useState(false);
 
   // Auth state
   const [user, setUser] = useState<User | null>(null);
@@ -62,7 +65,7 @@ export default function CloudSyncSection({
     null
   );
 
-  // بررسی نشست کاربر در Supabase
+  // بررسی نشست کاربر
   useEffect(() => {
     const supabase = getSupabaseClient();
     if (!supabase) {
@@ -116,7 +119,8 @@ export default function CloudSyncSection({
     if (!urlInput.trim() || !keyInput.trim()) return;
     saveLocalSupabaseConfig(urlInput, keyInput);
     setConfig(getSupabaseConfig());
-    setStatusMsg({ type: 'success', text: 'تنظیمات اتصال Supabase ذخیره شد.' });
+    setShowAdvancedConfig(false);
+    setStatusMsg({ type: 'success', text: 'تنظیمات سرور همگام‌سازی ذخیره شد.' });
   };
 
   const handleAuthSubmit = async (e: React.FormEvent) => {
@@ -244,17 +248,15 @@ export default function CloudSyncSection({
             {isOnline ? <Cloud className="w-5 h-5" /> : <CloudOff className="w-5 h-5" />}
           </span>
           <div>
-            <h3 className="font-bold text-base text-slate-800">
-              همگام‌سازی ابری و خانوادگی (Supabase)
-            </h3>
+            <h3 className="font-bold text-base text-slate-800">همگام‌سازی ابری و گروه خانوادگی</h3>
             <p className="text-xs text-slate-500 mt-0.5 leading-relaxed">
-              اپ بدون اینترنت کاملاً آفلاین کار می‌کند؛ با اتصال به حساب رایگان Supabase، اطلاعات
-              بین ویندوز و گوشی‌های اعضای خانواده همگام می‌شود.
+              برنامه بدون اینترنت کاملاً آفلاین کار می‌کند. در صورت اتصال به حساب ابری، اطلاعات شما
+              بین دستگاه‌های مختلف و اعضای خانواده همگام می‌شود.
             </p>
           </div>
         </div>
 
-        {pendingLocalChanges > 0 && (
+        {pendingLocalChanges > 0 && user && (
           <span className="text-[11px] px-2.5 py-1 rounded-full bg-amber-50 text-amber-800 border border-amber-200 shrink-0 font-medium">
             {toPersianDigits(pendingLocalChanges)} تغییر همگام‌نشده
           </span>
@@ -273,42 +275,59 @@ export default function CloudSyncSection({
         </div>
       )}
 
-      {/* مرحله ۱: پیکربندی اتصال Supabase */}
+      {/* مرحله ۱: در صورت تنظیم‌نشدن سرور همگام‌سازی */}
       {config.source === 'none' ? (
-        <form onSubmit={handleSaveConfig} className="space-y-3 bg-slate-50 rounded-xl p-4">
+        <div className="space-y-3 bg-slate-50 rounded-xl p-4">
           <p className="text-xs text-slate-600 leading-relaxed">
-            برای فعال‌سازی همگام‌سازی رایگان، ابتدا فایل <code className="font-mono">supabase/schema.sql</code> را
-            در پروژه Supabase اجرا کنید، سپس آدرس پروژه و کلید <code className="font-mono">anon</code> را اینجا وارد کنید
-            (یا در فایل <code className="font-mono">.env</code> قرار دهید):
+            همگام‌سازی ابری در این نسخه فعال نیست و تمام اطلاعات شما به‌صورت امن روی همین دستگاه
+            ذخیره می‌شود.
           </p>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <input
-              type="url"
-              required
-              dir="ltr"
-              value={urlInput}
-              onChange={(e) => setUrlInput(e.target.value)}
-              placeholder="https://xxxx.supabase.co"
-              className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-left"
-            />
-            <input
-              type="password"
-              required
-              dir="ltr"
-              value={keyInput}
-              onChange={(e) => setKeyInput(e.target.value)}
-              placeholder="Supabase Anon Key"
-              className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-left"
-            />
-          </div>
+
           <button
-            type="submit"
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-medium cursor-pointer"
+            type="button"
+            onClick={() => setShowAdvancedConfig((prev) => !prev)}
+            className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600 hover:text-slate-900 cursor-pointer"
           >
-            <KeyRound className="w-4 h-4" />
-            <span>ذخیره تنظیمات اتصال</span>
+            {showAdvancedConfig ? (
+              <ChevronUp className="w-4 h-4" />
+            ) : (
+              <ChevronDown className="w-4 h-4" />
+            )}
+            <span>تنظیمات پیشرفته اتصال سرور</span>
           </button>
-        </form>
+
+          {showAdvancedConfig && (
+            <form onSubmit={handleSaveConfig} className="space-y-3 pt-2 border-t border-slate-200">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <input
+                  type="url"
+                  required
+                  dir="ltr"
+                  value={urlInput}
+                  onChange={(e) => setUrlInput(e.target.value)}
+                  placeholder="آدرس سرور (Project URL)"
+                  className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-left"
+                />
+                <input
+                  type="password"
+                  required
+                  dir="ltr"
+                  value={keyInput}
+                  onChange={(e) => setKeyInput(e.target.value)}
+                  placeholder="کلید اتصال (Public Key)"
+                  className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-left"
+                />
+              </div>
+              <button
+                type="submit"
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-medium cursor-pointer"
+              >
+                <KeyRound className="w-4 h-4" />
+                <span>ذخیره تنظیمات اتصال</span>
+              </button>
+            </form>
+          )}
+        </div>
       ) : !user ? (
         /* مرحله ۲: ورود یا ثبت‌نام کاربر */
         <div className="space-y-3 bg-slate-50 rounded-xl p-4">
@@ -343,7 +362,7 @@ export default function CloudSyncSection({
                 }}
                 className="text-[11px] text-slate-500 hover:text-rose-600 underline cursor-pointer"
               >
-                تغییر کلیدهای Supabase
+                تغییر تنظیمات سرور
               </button>
             )}
           </div>
@@ -376,7 +395,7 @@ export default function CloudSyncSection({
               {authLoading
                 ? 'در حال ارسال...'
                 : authMode === 'login'
-                  ? 'ورود به حساب ابری'
+                  ? 'ورود به حساب'
                   : 'ساخت حساب جدید'}
             </button>
           </form>
@@ -386,7 +405,7 @@ export default function CloudSyncSection({
         <div className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-50 rounded-xl px-3.5 py-2.5 text-xs">
             <span className="text-slate-700">
-              کاربر متصل: <strong dir="ltr">{user.email}</strong>
+              حساب متصل: <strong dir="ltr">{user.email}</strong>
             </span>
             <button
               type="button"
@@ -454,7 +473,7 @@ export default function CloudSyncSection({
                   className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-sky-600 hover:bg-sky-700 disabled:opacity-50 text-white text-xs font-bold cursor-pointer"
                 >
                   <RefreshCw className={`w-4 h-4 ${syncing ? 'animate-spin' : ''}`} />
-                  <span>{syncing ? 'در حال همگام‌سازی...' : 'همگام‌سازی دوطرفه الان'}</span>
+                  <span>{syncing ? 'در حال همگام‌سازی...' : 'همگام‌سازی الان'}</span>
                 </button>
               </div>
             </div>

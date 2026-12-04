@@ -12,7 +12,13 @@ import {
 } from 'lucide-react';
 import type { Account, AccountType } from '../types/finance';
 import { createAccount, deleteOrArchiveAccount, updateAccount } from '../db/database';
-import { formatToman, parseNumericInput, toEnglishDigits, toPersianDigits } from '../utils/format';
+import {
+  formatAmountInput,
+  formatToman,
+  parseNumericInput,
+  toEnglishDigits,
+  toPersianDigits,
+} from '../utils/format';
 
 interface AccountsViewProps {
   accounts: Account[];
@@ -41,6 +47,7 @@ const COLOR_SWATCHES = [
 export default function AccountsView({ accounts, balances, privacyMode }: AccountsViewProps) {
   const [showForm, setShowForm] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [name, setName] = useState('');
   const [bankName, setBankName] = useState('');
   const [cardLast4, setCardLast4] = useState('');
@@ -63,12 +70,15 @@ export default function AccountsView({ accounts, balances, privacyMode }: Accoun
   };
 
   const startEdit = (acc: Account) => {
+    setConfirmDeleteId(null);
     setEditingId(acc.id);
     setName(acc.name);
     setBankName(acc.bankName ?? '');
     setCardLast4(acc.cardLast4 ?? '');
     setType(acc.type);
-    setInitialBalance(String(acc.initialBalance));
+    setInitialBalance(
+      acc.initialBalance ? formatAmountInput(String(acc.initialBalance)) : ''
+    );
     setColor(acc.color);
     setShowForm(true);
   };
@@ -108,6 +118,7 @@ export default function AccountsView({ accounts, balances, privacyMode }: Accoun
 
   const handleDelete = async (acc: Account) => {
     const result = await deleteOrArchiveAccount(acc.id);
+    setConfirmDeleteId(null);
     setFeedback(
       result === 'archived'
         ? `حساب «${acc.name}» به دلیل داشتن تراکنش بایگانی شد.`
@@ -220,7 +231,7 @@ export default function AccountsView({ accounts, balances, privacyMode }: Accoun
                 type="text"
                 inputMode="numeric"
                 value={initialBalance}
-                onChange={(e) => setInitialBalance(e.target.value)}
+                onChange={(e) => setInitialBalance(formatAmountInput(e.target.value))}
                 placeholder="۰"
                 dir="ltr"
                 className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm text-left focus:outline-none focus:ring-2 focus:ring-emerald-500"
@@ -272,6 +283,7 @@ export default function AccountsView({ accounts, balances, privacyMode }: Accoun
             ACCOUNT_TYPE_OPTIONS.find((opt) => opt.value === acc.type) ?? ACCOUNT_TYPE_OPTIONS[0];
           const Icon = TypeMeta.icon;
           const balance = balances[acc.id] ?? acc.initialBalance;
+          const isConfirming = confirmDeleteId === acc.id;
 
           return (
             <div
@@ -302,6 +314,7 @@ export default function AccountsView({ accounts, balances, privacyMode }: Accoun
 
                 <div className="flex items-center gap-1">
                   <button
+                    type="button"
                     onClick={() => startEdit(acc)}
                     title="ویرایش"
                     className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer"
@@ -309,7 +322,8 @@ export default function AccountsView({ accounts, balances, privacyMode }: Accoun
                     <Pencil className="w-4 h-4" />
                   </button>
                   <button
-                    onClick={() => handleDelete(acc)}
+                    type="button"
+                    onClick={() => setConfirmDeleteId(isConfirming ? null : acc.id)}
                     title="حذف یا بایگانی"
                     className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 cursor-pointer"
                   >
@@ -317,6 +331,28 @@ export default function AccountsView({ accounts, balances, privacyMode }: Accoun
                   </button>
                 </div>
               </div>
+
+              {isConfirming && (
+                <div className="bg-rose-50 border border-rose-200 rounded-xl p-2.5 text-xs text-rose-900 space-y-2">
+                  <p>حساب «{acc.name}» حذف یا بایگانی شود؟</p>
+                  <div className="flex items-center justify-end gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDeleteId(null)}
+                      className="px-2.5 py-1 rounded-lg bg-white border border-rose-200 text-slate-700 cursor-pointer"
+                    >
+                      انصراف
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleDelete(acc)}
+                      className="px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-medium cursor-pointer"
+                    >
+                      تایید
+                    </button>
+                  </div>
+                </div>
+              )}
 
               <div className="flex items-end justify-between pt-2 border-t border-slate-100">
                 <div>
