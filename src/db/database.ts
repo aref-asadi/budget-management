@@ -300,6 +300,41 @@ export async function getSuggestedUnits(): Promise<string[]> {
   return result;
 }
 
+export async function findDuplicateSmsTransaction(input: {
+  rawSms?: string;
+  amountToman?: number | null;
+  type?: TransactionType;
+  dateIso?: string;
+}): Promise<Transaction | null> {
+  const normalizedSms = input.rawSms ? normalizePersianText(input.rawSms) : '';
+  const targetTime = input.dateIso ? new Date(input.dateIso).getTime() : null;
+
+  const existing = await db.transactions
+    .filter((tx) => tx.syncStatus !== 'pending_delete')
+    .toArray();
+
+  // ۱. تطابق دقیق متن پیامک خام
+  if (normalizedSms) {
+    const exactMatch = existing.find(
+      (tx) => tx.rawSms && normalizePersianText(tx.rawSms) === normalizedSms
+    );
+    if (exactMatch) return exactMatch;
+  }
+
+  // ۲. تطابق مبلغ + نوع + زمان نزدیک (تا ۳ دقیقه اختلاف)
+  if (input.amountToman && input.amountToman > 0 && targetTime && Number.isFinite(targetTime)) {
+    const nearMatch = existing.find((tx) => {
+      if (tx.amount !== input.amountToman) return false;
+      if (input.type && tx.type !== input.type) return false;
+      const txTime = new Date(tx.date).getTime();
+      return Number.isFinite(txTime) && Math.abs(txTime - targetTime) <= 3 * 60 * 1000;
+    });
+    if (nearMatch) return nearMatch;
+  }
+
+  return null;
+}
+
 export async function createTransaction(input: {
   type: TransactionType;
   status: TransactionStatus;
