@@ -1,6 +1,11 @@
 import { useState } from 'react';
 import { Cloud, Eye, EyeOff, ShieldCheck, SlidersHorizontal, Tag } from 'lucide-react';
 import type { Account, Category, Transaction } from '../types/finance';
+import {
+  getStoredCalendarMode,
+  setStoredCalendarMode,
+  type CalendarMode,
+} from '../utils/jalali';
 import CategoriesView from './CategoriesView';
 import BackupSection from './BackupSection';
 import CloudSyncSection from './CloudSyncSection';
@@ -40,10 +45,18 @@ export default function SettingsView({
   const [defaultCurrency, setDefaultCurrency] = useState<'toman' | 'rial'>(() =>
     localStorage.getItem(DEFAULT_CURRENCY_KEY) === 'rial' ? 'rial' : 'toman'
   );
+  const [defaultCalendar, setDefaultCalendar] = useState<CalendarMode>(() =>
+    getStoredCalendarMode()
+  );
 
   const handleCurrencyChange = (next: 'toman' | 'rial') => {
     setDefaultCurrency(next);
     localStorage.setItem(DEFAULT_CURRENCY_KEY, next);
+  };
+
+  const handleCalendarChange = (next: CalendarMode) => {
+    setDefaultCalendar(next);
+    setStoredCalendarMode(next);
   };
 
   return (
@@ -82,6 +95,40 @@ export default function SettingsView({
               <p className="text-xs text-slate-500 mt-0.5">
                 تنظیمات دلخواه نمایش و ثبت تراکنش‌ها روی این دستگاه ذخیره می‌شود.
               </p>
+            </div>
+
+            {/* تقویم پیش‌فرض */}
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-slate-100">
+              <div>
+                <p className="text-sm font-medium text-slate-800">تقویم پیش‌فرض</p>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  تقویم اولیه در فرم ثبت تراکنش و صفحه تقویم؛ در هر صفحه نیز قابل تغییر سریع است.
+                </p>
+              </div>
+              <div className="inline-flex rounded-xl bg-slate-100 p-1 text-xs">
+                <button
+                  type="button"
+                  onClick={() => handleCalendarChange('jalali')}
+                  className={`px-3.5 py-1.5 rounded-lg font-medium cursor-pointer ${
+                    defaultCalendar === 'jalali'
+                      ? 'bg-white text-slate-900 shadow-xs'
+                      : 'text-slate-600'
+                  }`}
+                >
+                  شمسی
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleCalendarChange('gregorian')}
+                  className={`px-3.5 py-1.5 rounded-lg font-medium cursor-pointer ${
+                    defaultCalendar === 'gregorian'
+                      ? 'bg-white text-slate-900 shadow-xs'
+                      : 'text-slate-600'
+                  }`}
+                >
+                  میلادی
+                </button>
+              </div>
             </div>
 
             {/* واحد پول پیش‌فرض */}
