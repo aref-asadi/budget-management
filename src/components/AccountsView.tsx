@@ -1,10 +1,14 @@
 import { useState } from 'react';
 import {
+  Archive,
+  ChevronDown,
+  ChevronUp,
   CreditCard,
   Wallet,
   PiggyBank,
   Landmark,
   Plus,
+  RotateCcw,
   Trash2,
   Pencil,
   Check,
@@ -46,6 +50,7 @@ const COLOR_SWATCHES = [
 
 export default function AccountsView({ accounts, balances, privacyMode }: AccountsViewProps) {
   const [showForm, setShowForm] = useState(false);
+  const [showArchived, setShowArchived] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [name, setName] = useState('');
@@ -57,6 +62,7 @@ export default function AccountsView({ accounts, balances, privacyMode }: Accoun
   const [feedback, setFeedback] = useState<string | null>(null);
 
   const activeAccounts = accounts.filter((a) => !a.isArchived);
+  const archivedAccounts = accounts.filter((a) => a.isArchived);
 
   const resetForm = () => {
     setName('');
@@ -121,10 +127,16 @@ export default function AccountsView({ accounts, balances, privacyMode }: Accoun
     setConfirmDeleteId(null);
     setFeedback(
       result === 'archived'
-        ? `حساب «${acc.name}» به دلیل داشتن تراکنش بایگانی شد.`
+        ? `حساب «${acc.name}» به دلیل داشتن تراکنش بایگانی شد (از بخش حساب‌های بایگانی‌شده قابل بازگردانی است).`
         : `حساب «${acc.name}» حذف شد.`
     );
-    setTimeout(() => setFeedback(null), 3500);
+    setTimeout(() => setFeedback(null), 4000);
+  };
+
+  const handleRestore = async (acc: Account) => {
+    await updateAccount(acc.id, { isArchived: false });
+    setFeedback(`حساب «${acc.name}» با موفقیت بازگردانی شد.`);
+    setTimeout(() => setFeedback(null), 3000);
   };
 
   return (
@@ -276,7 +288,7 @@ export default function AccountsView({ accounts, balances, privacyMode }: Accoun
         </form>
       )}
 
-      {/* Accounts Grid */}
+      {/* Active Accounts Grid */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
         {activeAccounts.map((acc) => {
           const TypeMeta =
@@ -379,6 +391,77 @@ export default function AccountsView({ accounts, balances, privacyMode }: Accoun
           );
         })}
       </div>
+
+      {/* بخش مدیریت و بازگردانی حساب‌های بایگانی‌شده */}
+      {archivedAccounts.length > 0 && (
+        <section className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
+          <button
+            type="button"
+            onClick={() => setShowArchived((prev) => !prev)}
+            className="w-full px-4 py-3.5 flex items-center justify-between text-right hover:bg-slate-50 transition-colors cursor-pointer"
+          >
+            <div className="flex items-center gap-2.5">
+              <span className="w-8 h-8 rounded-xl bg-slate-100 text-slate-600 flex items-center justify-center">
+                <Archive className="w-4 h-4" />
+              </span>
+              <div>
+                <h4 className="font-bold text-sm text-slate-800">
+                  حساب‌های بایگانی‌شده ({toPersianDigits(archivedAccounts.length)})
+                </h4>
+                <p className="text-[11px] text-slate-500">
+                  حساب‌هایی که تراکنش داشته‌اند برای حفظ سوابق مالی بایگانی شده‌اند و قابل بازگردانی
+                  هستند.
+                </p>
+              </div>
+            </div>
+            {showArchived ? (
+              <ChevronUp className="w-4 h-4 text-slate-400" />
+            ) : (
+              <ChevronDown className="w-4 h-4 text-slate-400" />
+            )}
+          </button>
+
+          {showArchived && (
+            <div className="border-t border-slate-100 divide-y divide-slate-100">
+              {archivedAccounts.map((acc) => {
+                const balance = balances[acc.id] ?? acc.initialBalance;
+                return (
+                  <div
+                    key={acc.id}
+                    className="px-4 py-3 flex flex-wrap items-center justify-between gap-3 bg-slate-50/50"
+                  >
+                    <div className="flex items-center gap-3">
+                      <span
+                        className="w-3 h-3 rounded-full shrink-0 opacity-70"
+                        style={{ backgroundColor: acc.color }}
+                      />
+                      <div>
+                        <p className="text-sm font-medium text-slate-700">{acc.name}</p>
+                        <p className="text-[11px] text-slate-500">
+                          {acc.bankName ? `${acc.bankName} • ` : ''}
+                          موجودی:{' '}
+                          <span className={privacyMode ? 'blur-xs select-none' : ''}>
+                            {formatToman(balance)}
+                          </span>
+                        </p>
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => handleRestore(acc)}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white border border-slate-300 hover:border-emerald-500 hover:text-emerald-700 text-xs font-medium text-slate-700 cursor-pointer"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      <span>بازگردانی حساب</span>
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </section>
+      )}
     </div>
   );
 }

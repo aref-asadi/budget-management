@@ -1,5 +1,6 @@
 import type { Account, TransactionType } from '../types/finance';
 import { rialToToman, toEnglishDigits } from './format';
+import { getJalaliMonthLength, gregorianToJalali, jalaliToGregorian } from './jalali';
 
 export interface ParsedSmsResult {
   type: TransactionType;
@@ -10,6 +11,7 @@ export interface ParsedSmsResult {
   matchedAccountId?: string;
   bankName?: string;
   dateIso?: string;
+  hasExtractedDate?: boolean;
   confidence: 'high' | 'medium' | 'low';
 }
 
@@ -61,6 +63,62 @@ function parseNumericToken(token: string): number {
   const cleaned = token.replace(/[,،\s]/g, '');
   const n = Number(cleaned);
   return Number.isFinite(n) ? n : 0;
+}
+
+function extractDateFromSms(
+  normalized: string
+): { gy: number; gm: number; gd: number } | null {
+  // 1. تاریخ شمسی کامل ۴ رقمی (مثلاً 1405/09/14 یا 1404-08-05)
+  const fullJalali = normalized.match(/\b(13\d{2}|14\d{2})[/\-](\d{1,2})[/\-](\d{1,2})\b/);
+  if (fullJalali) {
+    const jy = Number(fullJalali[1]);
+    const jm = Number(fullJalali[2]);
+    const jd = Number(fullJalali[3]);
+    if (jm >= 1 && jm <= 12 && jd >= 1 && jd <= getJalaliMonthLength(jy, jm)) {
+      return jalaliToGregorian(jy, jm, jd);
+    }
+  }
+
+  // 2. تاریخ میلادی کامل ۴ رقمی (مثلاً 2026/12/04 یا 2026-12-04)
+  const fullGregorian = normalized.match(/\b(20\d{2})[/\-](\d{1,2})[/\-](\d{1,2})\b/);
+  if (fullGregorian) {
+    const gy = Number(fullGregorian[1]);
+    const gm = Number(fullGregorian[2]);
+    const gd = Number(fullGregorian[3]);
+    if (gm >= 1 && gm <= 12 && gd >= 1 && gd <= 31) {
+      return { gy, gm, gd };
+    }
+  }
+
+  // 3. تاریخ شمسی با سال ۲ رقمی (مثلاً 05/09/14 یا 04-11-25)
+  const shortYearJalali = normalized.match(
+    /(?:^|[^\d/\\-])(\d{2})[/\-](0?[1-9]|1[0-2])[/\-](0?[1-9]|[12]\d|3[01])(?=$|[^\d/\\-])/
+  );
+  if (shortYearJalali) {
+    const yy = Number(shortYearJalali[1]);
+    const jy = yy >= 90 ? 1300 + yy : 1400 + yy;
+    const jm = Number(shortYearJalali[2]);
+    const jd = Number(shortYearJalali[3]);
+    if (jm >= 1 && jm <= 12 && jd >= 1 && jd <= getJalaliMonthLength(jy, jm)) {
+      return jalaliToGregorian(jy, jm, jd);
+    }
+  }
+
+  // 4. تاریخ شمسی بدون سال (ماه/روز، مثلاً 09/14 کنار تاریخ یا ساعت)
+  const monthDayMatch = normalized.match(
+    /(?:تاریخ\s*:?\s*|(?:^|\s))(0?[1-9]|1[0-2])[/\-](0?[1-9]|[12]\d|3[01])(?=\s|$|-|,|،|\d{2}:)/
+  );
+  if (monthDayMatch) {
+    const now = new Date();
+    const { jy } = gregorianToJalali(now.getFullYear(), now.getMonth() + 1, now.getDate());
+    const jm = Number(monthDayMatch[1]);
+    const jd = Number(monthDayMatch[2]);
+    if (jm >= 1 && jm <= 12 && jd >= 1 && jd <= getJalaliMonthLength(jy, jm)) {
+      return jalaliToGregorian(jy, jm, jd);
+    }
+  }
+
+  return null;
 }
 
 export function parseBankSms(rawText: string, accounts: Account[]): ParsedSmsResult {
@@ -172,20 +230,30 @@ export function parseBankSms(rawText: string, accounts: Account[]): ParsedSmsRes
   if (!matchedAccountId && bankName) {
     const shortBank = bankName.replace('بانک ', '');
     const byBank = activeAccounts.find(
-      (a) =>
-        a.bankName?.includes(shortBank) ||
-        a.name.includes(shortBank)
+      (a) => a.bankName?.includes(shortBank) || a.name.includes(shortBank)
     );
     if (byBank) matchedAccountId = byBank.id;
   }
 
-  // 6. استخراج ساعت (در صورت وجود در پیامک) و ترکیب با تاریخ امروز
-  let dateIso: string | undefined;
+  // 6. استخراج تاریخ (شمسی یا میلادی) و ساعت از پیامک
+  const extractedDate = extractDateFromSms(normalized);
   const timeMatch = normalized.match(/\b([01]?\d|2[0-3]):([0-5]\d)(?::([0-5]\d))?\b/);
-  if (timeMatch) {
-    const d = new Date();
-    d.setHours(Number(timeMatch[1]), Number(timeMatch[2]), Number(timeMatch[3] || 0), 0);
-    dateIso = d.toISOString();
+
+  let dateIso: string | undefined;
+  if (extractedDate || timeMatch) {
+    const now = new Date();
+    const gy = extractedDate ? extractedDate.gy : now.getFullYear();
+    const gm = extractedDate ? extractedDate.gm : now.getMonth() + 1;
+    const gd = extractedDate ? extractedDate.gd : now.getDate();
+
+    const hours = timeMatch ? Number(timeMatch[1]) : extractedDate ? 12 : now.getHours();
+    const minutes = timeMatch ? Number(timeMatch[2]) : extractedDate ? 0 : now.getMinutes();
+    const seconds = timeMatch ? Number(timeMatch[3] || 0) : 0;
+
+    const combined = new Date(gy, gm - 1, gd, hours, minutes, seconds, 0);
+    if (!Number.isNaN(combined.getTime())) {
+      dateIso = combined.toISOString();
+    }
   }
 
   const confidence: 'high' | 'medium' | 'low' =
@@ -204,6 +272,7 @@ export function parseBankSms(rawText: string, accounts: Account[]): ParsedSmsRes
     matchedAccountId,
     bankName,
     dateIso,
+    hasExtractedDate: Boolean(extractedDate),
     confidence,
   };
 }
@@ -212,5 +281,6 @@ export const SAMPLE_BANK_SMS = `بانک ملت
 برداشت از حساب
 کارت: ****4821
 مبلغ: 2,450,000 ریال
+تاریخ: 1405/09/14
 ساعت: 14:25
 مانده: 18,320,000 ریال`;

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowDownLeft,
   ArrowLeftRight,
   ArrowUpRight,
@@ -21,12 +22,14 @@ import type {
 } from '../types/finance';
 import {
   createTransaction,
+  findDuplicateSmsTransaction,
   getSuggestedUnits,
   searchItemHistory,
   updateTransaction,
 } from '../db/database';
 import {
   formatAmountInput,
+  formatJalaliDateTime,
   formatToman,
   numberToPersianWords,
   parseNumericInput,
@@ -111,6 +114,7 @@ export default function TransactionForm({
   const [smsOpen, setSmsOpen] = useState(false);
   const [smsText, setSmsText] = useState('');
   const [smsResult, setSmsResult] = useState<ParsedSmsResult | null>(null);
+  const [duplicateWarning, setDuplicateWarning] = useState<Transaction | null>(null);
 
   // Feedback
   const [error, setError] = useState<string | null>(null);
@@ -131,6 +135,7 @@ export default function TransactionForm({
     setUnit(editingTransaction.unit ?? '');
     setNote(editingTransaction.note ?? '');
     setSmsOpen(false);
+    setDuplicateWarning(null);
     setError(null);
     setSuccess(null);
   }, [editingTransaction]);
@@ -199,7 +204,11 @@ export default function TransactionForm({
     amountToman > 0 && parsedQuantity > 0 ? Math.round(amountToman / parsedQuantity) : null;
 
   const applySmsParsing = (textToParse: string) => {
-    if (!textToParse.trim()) return;
+    if (!textToParse.trim()) {
+      setSmsResult(null);
+      setDuplicateWarning(null);
+      return;
+    }
     const result = parseBankSms(textToParse, accounts);
     setSmsResult(result);
 
@@ -216,6 +225,14 @@ export default function TransactionForm({
     if (result.dateIso) {
       setDateIso(result.dateIso);
     }
+
+    // بررسی تکراری بودن پیامک در دیتابیس محلی
+    findDuplicateSmsTransaction({
+      rawSms: textToParse,
+      amountToman: result.amountToman,
+      type: result.type,
+      dateIso: result.dateIso,
+    }).then(setDuplicateWarning);
   };
 
   const handlePasteFromClipboard = async () => {
@@ -317,6 +334,7 @@ export default function TransactionForm({
     setNote('');
     setSmsText('');
     setSmsResult(null);
+    setDuplicateWarning(null);
     setDateIso(new Date().toISOString());
     getSuggestedUnits().then(setUnitSuggestions);
 
@@ -364,7 +382,7 @@ export default function TransactionForm({
               <div>
                 <h3 className="font-bold text-sm text-slate-800">خواندن خودکار از پیامک بانکی</h3>
                 <p className="text-xs text-slate-500">
-                  متن اس‌ام‌اس بانک را پیست کنید تا مبلغ، نوع تراکنش و کارت خودکار پر شود
+                  متن اس‌ام‌اس بانک را پیست کنید تا مبلغ، تاریخ، نوع تراکنش و کارت خودکار پر شود
                 </p>
               </div>
             </div>
@@ -382,6 +400,9 @@ export default function TransactionForm({
                   setSmsText(e.target.value);
                   if (e.target.value.trim().length > 10) {
                     applySmsParsing(e.target.value);
+                  } else {
+                    setSmsResult(null);
+                    setDuplicateWarning(null);
                   }
                 }}
                 placeholder="متن پیامک بانکی را اینجا پیست کنید..."
@@ -419,6 +440,20 @@ export default function TransactionForm({
                 </button>
               </div>
 
+              {duplicateWarning && (
+                <div className="rounded-xl bg-amber-50 border border-amber-300 p-3 flex items-start gap-2 text-xs text-amber-950">
+                  <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                  <div>
+                    <p className="font-bold">احتمال پیامک تکراری</p>
+                    <p className="text-[11px] text-amber-900 mt-0.5">
+                      تراکنش مشابهی («{duplicateWarning.description}» به مبلغ{' '}
+                      {formatToman(duplicateWarning.amount)}) در تاریخ{' '}
+                      {formatJalaliDateTime(duplicateWarning.date)} قبلاً ثبت شده است.
+                    </p>
+                  </div>
+                </div>
+              )}
+
               {smsResult && (
                 <div className="rounded-xl bg-indigo-50/70 border border-indigo-200 p-3 flex flex-wrap items-center justify-between gap-2 text-xs text-indigo-950">
                   <div className="flex flex-wrap items-center gap-2">
@@ -434,6 +469,11 @@ export default function TransactionForm({
                     {smsResult.amountToman && (
                       <span className="px-2 py-0.5 rounded-md bg-white border border-indigo-200 font-bold">
                         {formatToman(smsResult.amountToman)}
+                      </span>
+                    )}
+                    {smsResult.hasExtractedDate && smsResult.dateIso && (
+                      <span className="px-2 py-0.5 rounded-md bg-white border border-indigo-200">
+                        تاریخ: {formatJalaliDateTime(smsResult.dateIso)}
                       </span>
                     )}
                     {smsResult.cardLast4 && (
