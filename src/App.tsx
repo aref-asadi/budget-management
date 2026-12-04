@@ -4,7 +4,6 @@ import {
   LayoutDashboard,
   CalendarDays,
   PlusCircle,
-  BarChart3,
   Inbox,
   Wallet,
   Settings,
@@ -37,12 +36,11 @@ import { initAndroidSmsBridge } from './services/androidSmsBridge';
 import AccountsView from './components/AccountsView';
 import TransactionForm from './components/TransactionForm';
 import InboxView from './components/InboxView';
-import AnalyticsDashboard from './components/AnalyticsDashboard';
-import SettingsView from './components/SettingsView';
+import SettingsView, { type SettingsTab } from './components/SettingsView';
 import CalendarTransactionsView from './components/CalendarTransactionsView';
 import ReportsView from './components/ReportsView';
 
-type TabId = 'dashboard' | 'calendar' | 'add' | 'reports' | 'inbox' | 'accounts' | 'settings';
+type TabId = 'dashboard' | 'calendar' | 'add' | 'inbox' | 'accounts' | 'settings';
 
 const PRIVACY_MODE_KEY = 'hesabyar_privacy_mode';
 
@@ -53,12 +51,11 @@ const NAV_ITEMS: {
   icon: typeof LayoutDashboard;
   inMobileBar: boolean;
 }[] = [
-  { id: 'dashboard', label: 'داشبورد', mobileLabel: 'خانه', icon: LayoutDashboard, inMobileBar: true },
+  { id: 'dashboard', label: 'داشبورد و گزارش‌ها', mobileLabel: 'داشبورد', icon: LayoutDashboard, inMobileBar: true },
   { id: 'calendar', label: 'تقویم و تراکنش‌ها', mobileLabel: 'تقویم', icon: CalendarDays, inMobileBar: true },
   { id: 'add', label: 'ثبت سریع', mobileLabel: 'ثبت', icon: PlusCircle, inMobileBar: true },
-  { id: 'reports', label: 'گزارش‌ها و تحلیل', mobileLabel: 'گزارش‌ها', icon: BarChart3, inMobileBar: true },
   { id: 'inbox', label: 'معلق‌ها', mobileLabel: 'معلق‌ها', icon: Inbox, inMobileBar: false },
-  { id: 'accounts', label: 'حساب‌ها', mobileLabel: 'حساب‌ها', icon: Wallet, inMobileBar: false },
+  { id: 'accounts', label: 'حساب‌ها', mobileLabel: 'حساب‌ها', icon: Wallet, inMobileBar: true },
   { id: 'settings', label: 'تنظیمات', mobileLabel: 'تنظیمات', icon: Settings, inMobileBar: true },
 ];
 
@@ -70,6 +67,8 @@ export default function App() {
   const [isOnline, setIsOnline] = useState(navigator.onLine);
   const [dbReady, setDbReady] = useState(false);
   const [incomingSms, setIncomingSms] = useState<string | undefined>(undefined);
+  const [incomingInviteCode, setIncomingInviteCode] = useState<string | undefined>(undefined);
+  const [settingsSubTab, setSettingsSubTab] = useState<SettingsTab | undefined>(undefined);
   const [prefillDate, setPrefillDate] = useState<Date | undefined>(undefined);
   const [editingTransaction, setEditingTransaction] = useState<Transaction | null>(null);
   const [returnTab, setReturnTab] = useState<TabId>('dashboard');
@@ -87,6 +86,9 @@ export default function App() {
     if (tab !== 'add') {
       setEditingTransaction(null);
       setPrefillDate(undefined);
+    }
+    if (tab !== 'settings') {
+      setSettingsSubTab(undefined);
     }
     setActiveTab(tab);
   };
@@ -109,9 +111,18 @@ export default function App() {
     seedInitialData().then(() => setDbReady(true));
   }, []);
 
-  // دریافت خودکار پیامک از طریق پارامتر URL (برای Web Share یا اتوماسیون)
+  // دریافت پارامترهای URL (پیامک اشتراکی یا لینک دعوت خانوادگی ?invite=CODE)
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
+    const inviteParam = params.get('invite');
+    if (inviteParam && inviteParam.trim()) {
+      setIncomingInviteCode(inviteParam.trim().toUpperCase());
+      setSettingsSubTab('sync');
+      setActiveTab('settings');
+      window.history.replaceState({}, document.title, window.location.pathname);
+      return;
+    }
+
     const sharedText = params.get('sms') || params.get('text') || params.get('title');
     if (sharedText && sharedText.trim()) {
       setIncomingSms(sharedText.trim());
@@ -208,23 +219,16 @@ export default function App() {
       .filter((a) => !a.isArchived)
       .reduce((sum, acc) => sum + (balances[acc.id] ?? acc.initialBalance), 0);
 
-    let monthIncome = 0;
-    let monthExpense = 0;
     let pendingCount = 0;
-
     for (const tx of transactions) {
       if (tx.status === 'pending') pendingCount += 1;
-      if (tx.date >= monthRange.start && tx.date <= monthRange.end) {
-        if (tx.type === 'income') monthIncome += tx.amount;
-        if (tx.type === 'expense') monthExpense += tx.amount;
-      }
     }
 
-    return { totalBalance, monthIncome, monthExpense, pendingCount };
-  }, [accounts, balances, transactions, monthRange]);
+    return { totalBalance, pendingCount };
+  }, [accounts, balances, transactions]);
 
   const recentTransactions = useMemo(
-    () => [...transactions].sort((a, b) => b.date.localeCompare(a.date)).slice(0, 12),
+    () => [...transactions].sort((a, b) => b.date.localeCompare(a.date)).slice(0, 10),
     [transactions]
   );
 
@@ -284,7 +288,7 @@ export default function App() {
               </>
             )}
           </span>
-          <span>نسخه ۱.۳</span>
+          <span>نسخه ۱.۴</span>
         </div>
       </aside>
 
@@ -305,20 +309,7 @@ export default function App() {
           </div>
 
           <div className="flex items-center gap-1.5">
-            {/* دسترسی سریع حساب‌ها و معلق‌ها در موبایل */}
-            <button
-              type="button"
-              onClick={() => handleOpenTab('accounts')}
-              title="حساب‌ها"
-              className={`md:hidden p-2 rounded-lg border transition-colors ${
-                activeTab === 'accounts'
-                  ? 'border-emerald-500 bg-emerald-50 text-emerald-700'
-                  : 'border-slate-200 text-slate-600 hover:bg-slate-100'
-              }`}
-            >
-              <Wallet className="w-4 h-4" />
-            </button>
-
+            {/* دسترسی سریع به صندوق معلق‌ها در موبایل */}
             <button
               type="button"
               onClick={() => handleOpenTab('inbox')}
@@ -358,44 +349,36 @@ export default function App() {
             </div>
           ) : activeTab === 'dashboard' ? (
             <>
-              <section className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              {/* نوار موجودی کل حساب‌ها + دکمه ثبت سریع */}
+              <section className="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs flex flex-wrap items-center justify-between gap-4">
                 <button
                   type="button"
                   onClick={() => handleOpenTab('accounts')}
-                  className="text-right bg-white rounded-2xl border border-slate-200 hover:border-emerald-300 p-4 shadow-xs transition-colors cursor-pointer"
+                  className="text-right group cursor-pointer"
                 >
-                  <div className="flex items-center justify-between mb-1">
-                    <p className="text-xs text-slate-500">موجودی کل حساب‌ها</p>
-                    <span className="text-[10px] text-emerald-600 font-medium">مدیریت حساب‌ها</span>
-                  </div>
+                  <p className="text-xs text-slate-500 flex items-center gap-1.5">
+                    <span>موجودی کل حساب‌های فعال</span>
+                    <span className="text-[10px] text-emerald-600 group-hover:underline">
+                      (مدیریت حساب‌ها)
+                    </span>
+                  </p>
                   <p
-                    className={`text-2xl font-bold text-slate-900 transition-all ${
+                    className={`text-2xl font-bold text-slate-900 mt-0.5 transition-all ${
                       privacyMode ? 'blur-md select-none' : ''
                     }`}
                   >
                     {formatToman(summary.totalBalance)}
                   </p>
                 </button>
-                <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs">
-                  <p className="text-xs text-slate-500 mb-1">درآمد {monthRange.label}</p>
-                  <p
-                    className={`text-2xl font-bold text-emerald-600 transition-all ${
-                      privacyMode ? 'blur-md select-none' : ''
-                    }`}
-                  >
-                    {formatToman(summary.monthIncome)}
-                  </p>
-                </div>
-                <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs">
-                  <p className="text-xs text-slate-500 mb-1">هزینه {monthRange.label}</p>
-                  <p
-                    className={`text-2xl font-bold text-rose-600 transition-all ${
-                      privacyMode ? 'blur-md select-none' : ''
-                    }`}
-                  >
-                    {formatToman(summary.monthExpense)}
-                  </p>
-                </div>
+
+                <button
+                  type="button"
+                  onClick={() => handleOpenTab('add')}
+                  className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer"
+                >
+                  <PlusCircle className="w-4 h-4" />
+                  <span>ثبت تراکنش جدید</span>
+                </button>
               </section>
 
               {summary.pendingCount > 0 && (
@@ -412,24 +395,13 @@ export default function App() {
                 </div>
               )}
 
-              {/* بنر ورود سریع به صفحه گزارش‌های پیشرفته */}
-              <div className="flex items-center justify-between gap-2">
-                <h3 className="font-bold text-sm text-slate-700">نمای کلی {monthRange.label}</h3>
-                <button
-                  type="button"
-                  onClick={() => handleOpenTab('reports')}
-                  className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-600 hover:text-emerald-700 cursor-pointer"
-                >
-                  <BarChart3 className="w-4 h-4" />
-                  <span>گزارش‌های پیشرفته، فیلترها و تفکیک شرح‌ها</span>
-                </button>
-              </div>
-
-              {/* داشبورد تحلیلی و نمودارها */}
-              <AnalyticsDashboard
+              {/* داشبورد یکپارچه گزارش‌ها، فیلترها، شرح‌ها، بودجه و اینسایت‌ها */}
+              <ReportsView
                 transactions={transactions}
+                accounts={accounts}
                 categories={categories}
                 privacyMode={privacyMode}
+                onEditTransaction={(tx) => handleEditTransaction(tx, 'dashboard')}
               />
 
               {/* آخرین تراکنش‌ها */}
@@ -596,14 +568,6 @@ export default function App() {
               onAddForDate={handleAddForDate}
               onEditTransaction={(tx) => handleEditTransaction(tx, 'calendar')}
             />
-          ) : activeTab === 'reports' ? (
-            <ReportsView
-              transactions={transactions}
-              accounts={accounts}
-              categories={categories}
-              privacyMode={privacyMode}
-              onEditTransaction={(tx) => handleEditTransaction(tx, 'reports')}
-            />
           ) : activeTab === 'add' ? (
             <TransactionForm
               accounts={accounts}
@@ -642,6 +606,9 @@ export default function App() {
               onTogglePrivacyMode={togglePrivacyMode}
               isOnline={isOnline}
               pendingLocalChanges={pendingLocalChanges}
+              initialSubTab={settingsSubTab}
+              initialInviteCode={incomingInviteCode}
+              onClearInitialInviteCode={() => setIncomingInviteCode(undefined)}
             />
           )}
         </main>
