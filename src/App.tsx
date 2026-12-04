@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import {
   LayoutDashboard,
+  CalendarDays,
   PlusCircle,
   Inbox,
   Wallet,
@@ -11,10 +12,12 @@ import {
   Wifi,
   WifiOff,
   Trash2,
+  Pencil,
   ArrowDownLeft,
   ArrowUpRight,
   ArrowLeftRight,
 } from 'lucide-react';
+import type { Transaction } from './types/finance';
 import {
   computeAccountBalances,
   db,
@@ -35,17 +38,19 @@ import TransactionForm from './components/TransactionForm';
 import InboxView from './components/InboxView';
 import AnalyticsDashboard from './components/AnalyticsDashboard';
 import SettingsView from './components/SettingsView';
+import CalendarTransactionsView from './components/CalendarTransactionsView';
 
-type TabId = 'dashboard' | 'add' | 'inbox' | 'accounts' | 'settings';
+type TabId = 'dashboard' | 'calendar' | 'add' | 'inbox' | 'accounts' | 'settings';
 
 const PRIVACY_MODE_KEY = 'hesabyar_privacy_mode';
 
-const NAV_ITEMS: { id: TabId; label: string; icon: typeof LayoutDashboard }[] = [
-  { id: 'dashboard', label: 'داشبورد', icon: LayoutDashboard },
-  { id: 'add', label: 'ثبت سریع', icon: PlusCircle },
-  { id: 'inbox', label: 'معلق‌ها', icon: Inbox },
-  { id: 'accounts', label: 'حساب‌ها', icon: Wallet },
-  { id: 'settings', label: 'تنظیمات', icon: Settings },
+const NAV_ITEMS: { id: TabId; label: string; mobileLabel: string; icon: typeof LayoutDashboard }[] = [
+  { id: 'dashboard', label: 'داشبورد', mobileLabel: 'خانه', icon: LayoutDashboard },
+  { id: 'calendar', label: 'تقویم و تراکنش‌ها', mobileLabel: 'تقویم', icon: CalendarDays },
+  { id: 'add', label: 'ثبت سریع', mobileLabel: 'ثبت', icon: PlusCircle },
+  { id: 'inbox', label: 'معلق‌ها', mobileLabel: 'معلق‌ها', icon: Inbox },
+  { id: 'accounts', label: 'حساب‌ها', mobileLabel: 'حساب‌ها', icon: Wallet },
+  { id: 'settings', label: 'تنظیمات', mobileLabel: 'تنظیمات', icon: Settings },
 ];
 
 export default function App() {
@@ -56,6 +61,9 @@ export default function App() {
   const [isOnline, setIsOnline] = useState(navigator.onLine);
   const [dbReady, setDbReady] = useState(false);
   const [incomingSms, setIncomingSms] = useState<string | undefined>(undefined);
+  const [prefillDate, setPrefillDate] = useState<Date | undefined>(undefined);
+  const [editingTransaction, setEditingTransaction] = useState<Transaction | null>(null);
+  const [returnTab, setReturnTab] = useState<TabId>('dashboard');
   const [confirmDeleteTxId, setConfirmDeleteTxId] = useState<string | null>(null);
 
   const togglePrivacyMode = () => {
@@ -64,6 +72,28 @@ export default function App() {
       localStorage.setItem(PRIVACY_MODE_KEY, String(next));
       return next;
     });
+  };
+
+  const handleOpenTab = (tab: TabId) => {
+    if (tab !== 'add') {
+      setEditingTransaction(null);
+      setPrefillDate(undefined);
+    }
+    setActiveTab(tab);
+  };
+
+  const handleAddForDate = (date: Date) => {
+    setEditingTransaction(null);
+    setPrefillDate(date);
+    setReturnTab('calendar');
+    setActiveTab('add');
+  };
+
+  const handleEditTransaction = (tx: Transaction, fromTab: TabId) => {
+    setPrefillDate(undefined);
+    setEditingTransaction(tx);
+    setReturnTab(fromTab);
+    setActiveTab('add');
   };
 
   useEffect(() => {
@@ -210,7 +240,7 @@ export default function App() {
             return (
               <button
                 key={id}
-                onClick={() => setActiveTab(id)}
+                onClick={() => handleOpenTab(id)}
                 className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-sm font-medium transition-colors cursor-pointer ${
                   active
                     ? 'bg-emerald-500 text-white shadow-sm'
@@ -245,7 +275,7 @@ export default function App() {
               </>
             )}
           </span>
-          <span>نسخه ۱.۱</span>
+          <span>نسخه ۱.۲</span>
         </div>
       </aside>
 
@@ -256,7 +286,9 @@ export default function App() {
           <div className="flex items-center gap-2.5">
             <img src="/icon.svg" alt="حساب‌یار" className="w-7 h-7 rounded-lg md:hidden" />
             <div>
-              <h2 className="font-bold text-lg text-slate-800 leading-tight">{currentTab.label}</h2>
+              <h2 className="font-bold text-lg text-slate-800 leading-tight">
+                {activeTab === 'add' && editingTransaction ? 'ویرایش تراکنش' : currentTab.label}
+              </h2>
               {activeTab === 'dashboard' && (
                 <p className="text-[11px] text-slate-500">{monthRange.label}</p>
               )}
@@ -333,7 +365,7 @@ export default function App() {
                     {toPersianDigits(summary.pendingCount)} تراکنش در صندوق معلق‌ها منتظر تکمیل است.
                   </p>
                   <button
-                    onClick={() => setActiveTab('inbox')}
+                    onClick={() => handleOpenTab('inbox')}
                     className="px-3 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-xs font-bold cursor-pointer shrink-0"
                   >
                     مشاهده معلق‌ها
@@ -350,15 +382,23 @@ export default function App() {
 
               {/* آخرین تراکنش‌ها */}
               <section className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
-                <div className="px-4 py-3.5 border-b border-slate-100 flex items-center justify-between">
+                <div className="px-4 py-3.5 border-b border-slate-100 flex items-center justify-between gap-2">
                   <h3 className="font-bold text-sm text-slate-800">آخرین تراکنش‌ها</h3>
-                  <button
-                    onClick={() => setActiveTab('add')}
-                    className="inline-flex items-center gap-1 text-xs font-medium text-emerald-600 hover:text-emerald-700 cursor-pointer"
-                  >
-                    <PlusCircle className="w-4 h-4" />
-                    <span>ثبت جدید</span>
-                  </button>
+                  <div className="flex items-center gap-3">
+                    <button
+                      onClick={() => handleOpenTab('calendar')}
+                      className="text-xs font-medium text-slate-500 hover:text-slate-800 cursor-pointer"
+                    >
+                      مشاهده همه و تقویم
+                    </button>
+                    <button
+                      onClick={() => handleOpenTab('add')}
+                      className="inline-flex items-center gap-1 text-xs font-medium text-emerald-600 hover:text-emerald-700 cursor-pointer"
+                    >
+                      <PlusCircle className="w-4 h-4" />
+                      <span>ثبت جدید</span>
+                    </button>
+                  </div>
                 </div>
 
                 {recentTransactions.length === 0 ? (
@@ -417,8 +457,8 @@ export default function App() {
                               </div>
                             </div>
 
-                            <div className="flex items-center gap-2 shrink-0">
-                              <div className="text-left">
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <div className="text-left ml-1">
                                 <p
                                   className={`text-sm font-bold ${
                                     tx.type === 'income'
@@ -441,6 +481,15 @@ export default function App() {
                                   </p>
                                 )}
                               </div>
+
+                              <button
+                                type="button"
+                                onClick={() => handleEditTransaction(tx, 'dashboard')}
+                                title="ویرایش تراکنش"
+                                className="p-1.5 rounded-lg text-slate-300 hover:text-emerald-600 hover:bg-emerald-50 cursor-pointer"
+                              >
+                                <Pencil className="w-4 h-4" />
+                              </button>
 
                               <button
                                 type="button"
@@ -486,12 +535,34 @@ export default function App() {
                 )}
               </section>
             </>
+          ) : activeTab === 'calendar' ? (
+            <CalendarTransactionsView
+              transactions={transactions}
+              accounts={accounts}
+              categories={categories}
+              privacyMode={privacyMode}
+              onAddForDate={handleAddForDate}
+              onEditTransaction={(tx) => handleEditTransaction(tx, 'calendar')}
+            />
           ) : activeTab === 'add' ? (
             <TransactionForm
               accounts={accounts}
               categories={categories}
               initialSmsText={incomingSms}
+              initialDate={prefillDate}
+              editingTransaction={editingTransaction}
               onClearInitialSms={() => setIncomingSms(undefined)}
+              onClearInitialDate={() => setPrefillDate(undefined)}
+              onCancelEdit={() => {
+                setEditingTransaction(null);
+                setActiveTab(returnTab);
+              }}
+              onSaved={() => {
+                if (editingTransaction) {
+                  setEditingTransaction(null);
+                  setActiveTab(returnTab);
+                }
+              }}
             />
           ) : activeTab === 'inbox' ? (
             <InboxView
@@ -517,20 +588,20 @@ export default function App() {
       </div>
 
       {/* Mobile Bottom Navigation */}
-      <nav className="md:hidden fixed bottom-0 inset-x-0 bg-white border-t border-slate-200 px-2 py-1.5 flex items-center justify-around z-20">
-        {NAV_ITEMS.map(({ id, label, icon: Icon }) => {
+      <nav className="md:hidden fixed bottom-0 inset-x-0 bg-white border-t border-slate-200 px-1 py-1.5 flex items-center justify-around z-20">
+        {NAV_ITEMS.map(({ id, mobileLabel, icon: Icon }) => {
           const active = activeTab === id;
           const showBadge = id === 'inbox' && summary.pendingCount > 0;
           return (
             <button
               key={id}
-              onClick={() => setActiveTab(id)}
-              className={`relative flex flex-col items-center gap-1 px-2 py-1 rounded-xl text-[11px] font-medium transition-colors ${
+              onClick={() => handleOpenTab(id)}
+              className={`relative flex flex-col items-center gap-0.5 px-1.5 py-1 rounded-xl text-[10px] font-medium transition-colors ${
                 active ? 'text-emerald-600' : 'text-slate-500'
               }`}
             >
               <Icon className="w-5 h-5" />
-              <span>{label}</span>
+              <span>{mobileLabel}</span>
               {showBadge && (
                 <span className="absolute -top-0.5 right-0.5 min-w-4 h-4 px-1 text-[10px] leading-4 text-center rounded-full bg-amber-400 text-slate-950 font-bold">
                   {toPersianDigits(summary.pendingCount)}
