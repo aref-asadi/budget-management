@@ -4,6 +4,7 @@ import {
   LayoutDashboard,
   CalendarDays,
   PlusCircle,
+  BarChart3,
   Inbox,
   Wallet,
   Settings,
@@ -39,18 +40,26 @@ import InboxView from './components/InboxView';
 import AnalyticsDashboard from './components/AnalyticsDashboard';
 import SettingsView from './components/SettingsView';
 import CalendarTransactionsView from './components/CalendarTransactionsView';
+import ReportsView from './components/ReportsView';
 
-type TabId = 'dashboard' | 'calendar' | 'add' | 'inbox' | 'accounts' | 'settings';
+type TabId = 'dashboard' | 'calendar' | 'add' | 'reports' | 'inbox' | 'accounts' | 'settings';
 
 const PRIVACY_MODE_KEY = 'hesabyar_privacy_mode';
 
-const NAV_ITEMS: { id: TabId; label: string; mobileLabel: string; icon: typeof LayoutDashboard }[] = [
-  { id: 'dashboard', label: 'داشبورد', mobileLabel: 'خانه', icon: LayoutDashboard },
-  { id: 'calendar', label: 'تقویم و تراکنش‌ها', mobileLabel: 'تقویم', icon: CalendarDays },
-  { id: 'add', label: 'ثبت سریع', mobileLabel: 'ثبت', icon: PlusCircle },
-  { id: 'inbox', label: 'معلق‌ها', mobileLabel: 'معلق‌ها', icon: Inbox },
-  { id: 'accounts', label: 'حساب‌ها', mobileLabel: 'حساب‌ها', icon: Wallet },
-  { id: 'settings', label: 'تنظیمات', mobileLabel: 'تنظیمات', icon: Settings },
+const NAV_ITEMS: {
+  id: TabId;
+  label: string;
+  mobileLabel: string;
+  icon: typeof LayoutDashboard;
+  inMobileBar: boolean;
+}[] = [
+  { id: 'dashboard', label: 'داشبورد', mobileLabel: 'خانه', icon: LayoutDashboard, inMobileBar: true },
+  { id: 'calendar', label: 'تقویم و تراکنش‌ها', mobileLabel: 'تقویم', icon: CalendarDays, inMobileBar: true },
+  { id: 'add', label: 'ثبت سریع', mobileLabel: 'ثبت', icon: PlusCircle, inMobileBar: true },
+  { id: 'reports', label: 'گزارش‌ها و تحلیل', mobileLabel: 'گزارش‌ها', icon: BarChart3, inMobileBar: true },
+  { id: 'inbox', label: 'معلق‌ها', mobileLabel: 'معلق‌ها', icon: Inbox, inMobileBar: false },
+  { id: 'accounts', label: 'حساب‌ها', mobileLabel: 'حساب‌ها', icon: Wallet, inMobileBar: false },
+  { id: 'settings', label: 'تنظیمات', mobileLabel: 'تنظیمات', icon: Settings, inMobileBar: true },
 ];
 
 export default function App() {
@@ -275,7 +284,7 @@ export default function App() {
               </>
             )}
           </span>
-          <span>نسخه ۱.۲</span>
+          <span>نسخه ۱.۳</span>
         </div>
       </aside>
 
@@ -295,20 +304,43 @@ export default function App() {
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
-            <span
-              className={`md:hidden inline-flex items-center gap-1 text-xs px-2 py-1 rounded-full ${
-                isOnline ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700'
+          <div className="flex items-center gap-1.5">
+            {/* دسترسی سریع حساب‌ها و معلق‌ها در موبایل */}
+            <button
+              type="button"
+              onClick={() => handleOpenTab('accounts')}
+              title="حساب‌ها"
+              className={`md:hidden p-2 rounded-lg border transition-colors ${
+                activeTab === 'accounts'
+                  ? 'border-emerald-500 bg-emerald-50 text-emerald-700'
+                  : 'border-slate-200 text-slate-600 hover:bg-slate-100'
               }`}
             >
-              {isOnline ? <Wifi className="w-3.5 h-3.5" /> : <WifiOff className="w-3.5 h-3.5" />}
-              {isOnline ? 'آنلاین' : 'آفلاین'}
-            </span>
+              <Wallet className="w-4 h-4" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => handleOpenTab('inbox')}
+              title="تراکنش‌های معلق"
+              className={`md:hidden relative p-2 rounded-lg border transition-colors ${
+                activeTab === 'inbox'
+                  ? 'border-emerald-500 bg-emerald-50 text-emerald-700'
+                  : 'border-slate-200 text-slate-600 hover:bg-slate-100'
+              }`}
+            >
+              <Inbox className="w-4 h-4" />
+              {summary.pendingCount > 0 && (
+                <span className="absolute -top-1 -right-1 min-w-4 h-4 px-1 text-[10px] leading-4 text-center rounded-full bg-amber-400 text-slate-950 font-bold">
+                  {toPersianDigits(summary.pendingCount)}
+                </span>
+              )}
+            </button>
 
             <button
               onClick={togglePrivacyMode}
               title={privacyMode ? 'نمایش مبالغ' : 'مخفی کردن مبالغ'}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-medium text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-medium text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer"
             >
               {privacyMode ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
               <span className="hidden sm:inline">
@@ -327,8 +359,15 @@ export default function App() {
           ) : activeTab === 'dashboard' ? (
             <>
               <section className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs">
-                  <p className="text-xs text-slate-500 mb-1">موجودی کل حساب‌ها</p>
+                <button
+                  type="button"
+                  onClick={() => handleOpenTab('accounts')}
+                  className="text-right bg-white rounded-2xl border border-slate-200 hover:border-emerald-300 p-4 shadow-xs transition-colors cursor-pointer"
+                >
+                  <div className="flex items-center justify-between mb-1">
+                    <p className="text-xs text-slate-500">موجودی کل حساب‌ها</p>
+                    <span className="text-[10px] text-emerald-600 font-medium">مدیریت حساب‌ها</span>
+                  </div>
                   <p
                     className={`text-2xl font-bold text-slate-900 transition-all ${
                       privacyMode ? 'blur-md select-none' : ''
@@ -336,7 +375,7 @@ export default function App() {
                   >
                     {formatToman(summary.totalBalance)}
                   </p>
-                </div>
+                </button>
                 <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs">
                   <p className="text-xs text-slate-500 mb-1">درآمد {monthRange.label}</p>
                   <p
@@ -372,6 +411,19 @@ export default function App() {
                   </button>
                 </div>
               )}
+
+              {/* بنر ورود سریع به صفحه گزارش‌های پیشرفته */}
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="font-bold text-sm text-slate-700">نمای کلی {monthRange.label}</h3>
+                <button
+                  type="button"
+                  onClick={() => handleOpenTab('reports')}
+                  className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-600 hover:text-emerald-700 cursor-pointer"
+                >
+                  <BarChart3 className="w-4 h-4" />
+                  <span>گزارش‌های پیشرفته، فیلترها و تفکیک شرح‌ها</span>
+                </button>
+              </div>
 
               {/* داشبورد تحلیلی و نمودارها */}
               <AnalyticsDashboard
@@ -544,6 +596,14 @@ export default function App() {
               onAddForDate={handleAddForDate}
               onEditTransaction={(tx) => handleEditTransaction(tx, 'calendar')}
             />
+          ) : activeTab === 'reports' ? (
+            <ReportsView
+              transactions={transactions}
+              accounts={accounts}
+              categories={categories}
+              privacyMode={privacyMode}
+              onEditTransaction={(tx) => handleEditTransaction(tx, 'reports')}
+            />
           ) : activeTab === 'add' ? (
             <TransactionForm
               accounts={accounts}
@@ -587,26 +647,20 @@ export default function App() {
         </main>
       </div>
 
-      {/* Mobile Bottom Navigation */}
-      <nav className="md:hidden fixed bottom-0 inset-x-0 bg-white border-t border-slate-200 px-1 py-1.5 flex items-center justify-around z-20">
-        {NAV_ITEMS.map(({ id, mobileLabel, icon: Icon }) => {
+      {/* Mobile Bottom Navigation (5 core tabs) */}
+      <nav className="md:hidden fixed bottom-0 inset-x-0 bg-white border-t border-slate-200 px-2 py-1.5 flex items-center justify-around z-20">
+        {NAV_ITEMS.filter((item) => item.inMobileBar).map(({ id, mobileLabel, icon: Icon }) => {
           const active = activeTab === id;
-          const showBadge = id === 'inbox' && summary.pendingCount > 0;
           return (
             <button
               key={id}
               onClick={() => handleOpenTab(id)}
-              className={`relative flex flex-col items-center gap-0.5 px-1.5 py-1 rounded-xl text-[10px] font-medium transition-colors ${
+              className={`flex flex-col items-center gap-0.5 px-2 py-1 rounded-xl text-[10px] font-medium transition-colors ${
                 active ? 'text-emerald-600' : 'text-slate-500'
               }`}
             >
               <Icon className="w-5 h-5" />
               <span>{mobileLabel}</span>
-              {showBadge && (
-                <span className="absolute -top-0.5 right-0.5 min-w-4 h-4 px-1 text-[10px] leading-4 text-center rounded-full bg-amber-400 text-slate-950 font-bold">
-                  {toPersianDigits(summary.pendingCount)}
-                </span>
-              )}
             </button>
           );
         })}
