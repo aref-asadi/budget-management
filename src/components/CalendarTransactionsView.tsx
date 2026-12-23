@@ -3,6 +3,7 @@ import { ChevronLeft, ChevronRight, Pencil, Plus, Trash2 } from 'lucide-react';
 import {
   createTransaction,
   deleteTransaction,
+  getSuggestedUnits,
   searchItemHistory,
 } from '../db/database';
 import type {
@@ -19,6 +20,7 @@ import {
   formatMoney,
   fromInputAmount,
   getCurrencyLabel,
+  normalizePersianText,
   parseNumericInput,
   toPersianDigits,
   type CurrencyMode,
@@ -68,6 +70,8 @@ export default function CalendarTransactionsView({
 
   const [suggestions, setSuggestions] = useState<ItemHistory[]>([]);
   const [showSuggestions, setShowSuggestions] = useState(false);
+  const [unitSuggestions, setUnitSuggestions] = useState<string[]>([]);
+  const [showUnitSuggestions, setShowUnitSuggestions] = useState(false);
   const [error, setError] = useState('');
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const descriptionInputRef = useRef<HTMLInputElement | null>(null);
@@ -78,6 +82,21 @@ export default function CalendarTransactionsView({
     () => buildMonthGrid(viewMonth.year, viewMonth.month, calendarMode),
     [viewMonth, calendarMode]
   );
+
+  const filteredUnits = useMemo(() => {
+    const q = normalizePersianText(unit);
+    if (!q) return unitSuggestions.slice(0, 8);
+    return unitSuggestions
+      .filter((u) => normalizePersianText(u).includes(q))
+      .slice(0, 8);
+  }, [unit, unitSuggestions]);
+
+  const parsedAmountToman = fromInputAmount(parseNumericInput(amount), currency);
+  const parsedQuantity = parseNumericInput(quantityInput);
+  const computedUnitPriceToman =
+    parsedAmountToman > 0 && parsedQuantity > 0
+      ? Math.round(parsedAmountToman / parsedQuantity)
+      : null;
 
   const buckets = useMemo(() => {
     const result = new Map<string, { income: number; expense: number; items: Transaction[] }>();
@@ -103,6 +122,10 @@ export default function CalendarTransactionsView({
   );
 
   useEffect(() => {
+    getSuggestedUnits().then(setUnitSuggestions);
+  }, []);
+
+  useEffect(() => {
     let cancelled = false;
     searchItemHistory(description, 5).then((items) => {
       if (!cancelled) setSuggestions(items);
@@ -126,12 +149,10 @@ export default function CalendarTransactionsView({
   const addTransaction = async (event: React.FormEvent) => {
     event.preventDefault();
     setError('');
-    const parsedAmountToman = fromInputAmount(parseNumericInput(amount), currency);
     if (!parsedAmountToman || !description.trim()) {
       setError('شرح و مبلغ را وارد کنید.');
       return;
     }
-    const parsedQty = parseNumericInput(quantityInput);
     await createTransaction({
       type,
       status: 'completed',
@@ -140,7 +161,7 @@ export default function CalendarTransactionsView({
       accountId,
       categoryId: categoryId || undefined,
       description: description.trim(),
-      quantity: parsedQty > 0 ? parsedQty : undefined,
+      quantity: parsedQuantity > 0 ? parsedQuantity : undefined,
       unit: unit.trim() || undefined,
     });
     setDescription('');
@@ -148,6 +169,8 @@ export default function CalendarTransactionsView({
     setQuantityInput('');
     setUnit('');
     setShowSuggestions(false);
+    setShowUnitSuggestions(false);
+    getSuggestedUnits().then(setUnitSuggestions);
     descriptionInputRef.current?.focus();
   };
 
@@ -289,7 +312,7 @@ export default function CalendarTransactionsView({
           </div>
         </div>
 
-        {/* ردیف ثبت سریع اکسلی با ترتیب یکسان با صفحه ثبت */}
+        {/* ردیف ثبت سریع اکسلی با ترتیب یکسان و لیست پیشنهادی برای شرح و واحد */}
         <form
           onSubmit={addTransaction}
           className="space-y-2 rounded-xl border border-emerald-200 bg-emerald-50/70 p-2.5"
@@ -365,10 +388,14 @@ export default function CalendarTransactionsView({
                         if (item.lastQuantity && !quantityInput) {
                           setQuantityInput(String(item.lastQuantity));
                         }
+                        setShowSuggestions(false);
                       }}
-                      className="w-full px-3 py-2 text-right text-xs hover:bg-emerald-50 cursor-pointer"
+                      className="flex w-full items-center justify-between px-3 py-2 text-right text-xs hover:bg-emerald-50 cursor-pointer"
                     >
-                      {item.title}
+                      <span>{item.title}</span>
+                      {item.lastUnit && (
+                        <span className="text-[10px] text-slate-400">{item.lastUnit}</span>
+                      )}
                     </button>
                   ))}
                 </div>
@@ -395,7 +422,8 @@ export default function CalendarTransactionsView({
             </button>
           </div>
 
-          <div className="grid grid-cols-2 gap-2 sm:max-w-sm">
+          {/* مقدار و واحد اختیاری با لیست پیشنهادی بازشونده */}
+          <div className="grid grid-cols-2 gap-2 sm:max-w-md">
             <input
               type="text"
               inputMode="decimal"
@@ -405,14 +433,46 @@ export default function CalendarTransactionsView({
               dir="ltr"
               className="h-8 rounded-lg border border-slate-300/90 bg-white px-2.5 text-left text-xs"
             />
-            <input
-              type="text"
-              value={unit}
-              onChange={(event) => setUnit(event.target.value)}
-              placeholder="واحد (کیلوگرم، عدد...)"
-              className="h-8 rounded-lg border border-slate-300/90 bg-white px-2.5 text-xs"
-            />
+            <div className="relative">
+              <input
+                type="text"
+                value={unit}
+                onFocus={() => setShowUnitSuggestions(true)}
+                onBlur={() => setTimeout(() => setShowUnitSuggestions(false), 150)}
+                onChange={(event) => {
+                  setUnit(event.target.value);
+                  setShowUnitSuggestions(true);
+                }}
+                placeholder="واحد (کیلوگرم، عدد...)"
+                className="h-8 w-full rounded-lg border border-slate-300/90 bg-white px-2.5 text-xs"
+              />
+              {showUnitSuggestions && filteredUnits.length > 0 && (
+                <div className="absolute inset-x-0 top-full z-20 mt-1 max-h-40 overflow-y-auto divide-y rounded-xl border border-slate-200 bg-white shadow-lg">
+                  {filteredUnits.map((suggestedUnit) => (
+                    <button
+                      key={suggestedUnit}
+                      type="button"
+                      onMouseDown={() => {
+                        setUnit(suggestedUnit);
+                        setShowUnitSuggestions(false);
+                      }}
+                      className={`w-full px-3 py-1.5 text-right text-xs hover:bg-emerald-50 cursor-pointer ${
+                        unit === suggestedUnit ? 'bg-emerald-50 font-bold text-emerald-800' : 'text-slate-800'
+                      }`}
+                    >
+                      {suggestedUnit}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
           </div>
+
+          {computedUnitPriceToman !== null && (
+            <p className="text-[11px] font-medium text-emerald-800">
+              قیمت هر {unit.trim() || 'واحد'}: {formatMoney(computedUnitPriceToman, currency)}
+            </p>
+          )}
 
           {error && (
             <p role="alert" className="text-xs font-medium text-rose-700">

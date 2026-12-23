@@ -113,7 +113,6 @@ export default function ReportsView({
   const [selectedCategories, setSelectedCategories] = useState<string[]>([]);
   const [categoryPickerOpen, setCategoryPickerOpen] = useState(false);
   const [search, setSearch] = useState('');
-  const [chartTypeWhenAll, setChartTypeWhenAll] = useState<'expense' | 'income'>('expense');
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
   const presetRange = useMemo(() => getPresetRange(datePreset), [datePreset]);
@@ -145,9 +144,6 @@ export default function ReportsView({
     () => categories.filter((c) => c.type === 'income'),
     [categories]
   );
-
-  const effectiveChartType: 'expense' | 'income' =
-    typeFilter === 'all' ? chartTypeWhenAll : typeFilter;
 
   const toggleCategory = (id: string) => {
     setSelectedCategories((prev) =>
@@ -199,37 +195,51 @@ export default function ReportsView({
   }, [filtered]);
 
   const categoryTotals = useMemo(() => {
-    const result = new Map<string, { id: string; label: string; amount: number }>();
+    const result = new Map<
+      string,
+      { id: string; label: string; current: number; savings: number; amount: number }
+    >();
     for (const transaction of filtered) {
-      if (transaction.status !== 'completed' || transaction.type !== effectiveChartType) continue;
+      if (transaction.status !== 'completed') continue;
       const id = transaction.categoryId ?? 'uncategorized';
       const item = result.get(id) ?? {
         id,
         label: id === 'uncategorized' ? 'بدون دسته‌بندی' : categoryMap[id]?.name ?? 'دسته حذف‌شده',
+        current: 0,
+        savings: 0,
         amount: 0,
       };
+      item[transaction.accountId] += transaction.amount;
       item.amount += transaction.amount;
       result.set(id, item);
     }
     return [...result.values()].sort((a, b) => b.amount - a.amount);
-  }, [filtered, categoryMap, effectiveChartType]);
+  }, [filtered, categoryMap]);
 
   const descriptionTotals = useMemo(() => {
     const result = new Map<
       string,
-      { key: string; label: string; amount: number; count: number }
+      { key: string; label: string; current: number; savings: number; amount: number; count: number }
     >();
     for (const transaction of filtered) {
-      if (transaction.status !== 'completed' || transaction.type !== effectiveChartType) continue;
+      if (transaction.status !== 'completed') continue;
       const clean = transaction.description.trim() || 'بدون شرح';
       const key = normalizePersianText(clean);
-      const item = result.get(key) ?? { key, label: clean, amount: 0, count: 0 };
+      const item = result.get(key) ?? {
+        key,
+        label: clean,
+        current: 0,
+        savings: 0,
+        amount: 0,
+        count: 0,
+      };
+      item[transaction.accountId] += transaction.amount;
       item.amount += transaction.amount;
       item.count += 1;
       result.set(key, item);
     }
     return [...result.values()].sort((a, b) => b.amount - a.amount);
-  }, [filtered, effectiveChartType]);
+  }, [filtered]);
 
   const trend = useMemo(() => {
     const buckets = new Map<string, { period: string; income: number; expense: number }>();
@@ -281,6 +291,20 @@ export default function ReportsView({
           ? 'بدون دسته‌بندی'
           : categoryMap[selectedCategories[0]]?.name ?? '۱ دسته'
         : `${toPersianDigits(selectedCategories.length)} دسته‌بندی انتخاب‌شده`;
+
+  const categoryChartTitle =
+    typeFilter === 'income'
+      ? 'درآمد بر اساس دسته‌بندی'
+      : typeFilter === 'expense'
+        ? 'هزینه بر اساس دسته‌بندی'
+        : 'تفکیک بر اساس دسته‌بندی';
+
+  const descriptionChartTitle =
+    typeFilter === 'income'
+      ? 'درآمد بر اساس شرح‌ها'
+      : typeFilter === 'expense'
+        ? 'هزینه بر اساس شرح‌ها'
+        : 'تفکیک بر اساس شرح‌ها';
 
   return (
     <div className="space-y-4">
@@ -532,42 +556,13 @@ export default function ReportsView({
         />
       </section>
 
-      {/* سوییچ هزینه/درآمد برای نمودارهای تفکیکی وقتی فیلتر نوع روی همه است */}
-      {typeFilter === 'all' && (
-        <div className="flex items-center justify-between rounded-xl bg-white border border-slate-200 px-3.5 py-2">
-          <span className="text-xs font-bold text-slate-700">نمایش نمودارهای تفکیکی برای:</span>
-          <div className="inline-flex rounded-lg bg-slate-100 p-0.5 text-xs">
-            <button
-              type="button"
-              onClick={() => setChartTypeWhenAll('expense')}
-              className={`rounded-md px-3 py-1 font-medium cursor-pointer ${
-                chartTypeWhenAll === 'expense' ? 'bg-rose-700 text-white' : 'text-slate-600'
-              }`}
-            >
-              هزینه‌ها
-            </button>
-            <button
-              type="button"
-              onClick={() => setChartTypeWhenAll('income')}
-              className={`rounded-md px-3 py-1 font-medium cursor-pointer ${
-                chartTypeWhenAll === 'income' ? 'bg-emerald-700 text-white' : 'text-slate-600'
-              }`}
-            >
-              درآمدها
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* ردیف نمودارهای تفکیکی: دسته‌بندی + شرح‌ها */}
+      {/* ردیف نمودارهای تفکیکی (دسته‌بندی + شرح‌ها) با نمایش سهم حساب جاری و پس‌انداز در میله */}
       <section className="grid gap-4 lg:grid-cols-2">
         {/* نمودار دسته‌بندی */}
         <div className="space-y-3 rounded-2xl border border-slate-200 bg-white p-3.5 shadow-xs">
-          <div className="flex items-center justify-between gap-2">
-            <h3 className="text-sm font-bold text-slate-900">
-              {effectiveChartType === 'income' ? 'درآمد بر اساس دسته‌بندی' : 'هزینه بر اساس دسته‌بندی'}
-            </h3>
-            <span className="text-[11px] text-slate-500">کلیک = فیلتر / حذف فیلتر</span>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-sm font-bold text-slate-900">{categoryChartTitle}</h3>
+            <AccountLegend />
           </div>
 
           {categoryTotals.length === 0 ? (
@@ -595,14 +590,29 @@ export default function ReportsView({
                       tick={{ fontSize: 11, fill: '#334155' }}
                     />
                     <Tooltip
-                      formatter={(value) =>
-                        privacyMode ? '•••' : formatMoney(Number(value ?? 0), currency)
-                      }
+                      formatter={(value, name) => [
+                        privacyMode ? '•••' : formatMoney(Number(value ?? 0), currency),
+                        name === 'current' ? 'حساب جاری' : 'حساب پس‌انداز',
+                      ]}
                     />
                     <Bar
-                      dataKey="amount"
-                      fill={effectiveChartType === 'income' ? '#047857' : '#be123c'}
-                      radius={[0, 5, 5, 0]}
+                      dataKey="current"
+                      name="current"
+                      stackId="account"
+                      fill="#10b981"
+                      maxBarSize={24}
+                      cursor="pointer"
+                      onClick={(event) => {
+                        const id = String(event.payload?.id ?? event.id ?? '');
+                        if (id) toggleCategory(id);
+                      }}
+                    />
+                    <Bar
+                      dataKey="savings"
+                      name="savings"
+                      stackId="account"
+                      fill="#0ea5e9"
+                      radius={[0, 4, 4, 0]}
                       maxBarSize={24}
                       cursor="pointer"
                       onClick={(event) => {
@@ -641,11 +651,9 @@ export default function ReportsView({
 
         {/* نمودار تفکیک بر اساس شرح‌ها */}
         <div className="space-y-3 rounded-2xl border border-slate-200 bg-white p-3.5 shadow-xs">
-          <div className="flex items-center justify-between gap-2">
-            <h3 className="text-sm font-bold text-slate-900">
-              {effectiveChartType === 'income' ? 'درآمد بر اساس شرح‌ها' : 'هزینه بر اساس شرح‌ها'}
-            </h3>
-            <span className="text-[11px] text-slate-500">کلیک = فیلتر همان شرح</span>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-sm font-bold text-slate-900">{descriptionChartTitle}</h3>
+            <AccountLegend />
           </div>
 
           {descriptionTotals.length === 0 ? (
@@ -673,14 +681,32 @@ export default function ReportsView({
                       tick={{ fontSize: 11, fill: '#334155' }}
                     />
                     <Tooltip
-                      formatter={(value) =>
-                        privacyMode ? '•••' : formatMoney(Number(value ?? 0), currency)
-                      }
+                      formatter={(value, name) => [
+                        privacyMode ? '•••' : formatMoney(Number(value ?? 0), currency),
+                        name === 'current' ? 'حساب جاری' : 'حساب پس‌انداز',
+                      ]}
                     />
                     <Bar
-                      dataKey="amount"
-                      fill={effectiveChartType === 'income' ? '#0284c7' : '#d97706'}
-                      radius={[0, 5, 5, 0]}
+                      dataKey="current"
+                      name="current"
+                      stackId="account"
+                      fill="#10b981"
+                      maxBarSize={24}
+                      cursor="pointer"
+                      onClick={(event) => {
+                        const label = String(event.payload?.label ?? '');
+                        if (!label) return;
+                        setSearch((prev) =>
+                          normalizePersianText(prev) === normalizePersianText(label) ? '' : label
+                        );
+                      }}
+                    />
+                    <Bar
+                      dataKey="savings"
+                      name="savings"
+                      stackId="account"
+                      fill="#0ea5e9"
+                      radius={[0, 4, 4, 0]}
                       maxBarSize={24}
                       cursor="pointer"
                       onClick={(event) => {
@@ -894,6 +920,21 @@ export default function ReportsView({
           </span>
         </div>
       </section>
+    </div>
+  );
+}
+
+function AccountLegend() {
+  return (
+    <div className="flex items-center gap-2.5 text-[11px] text-slate-600">
+      <span className="inline-flex items-center gap-1">
+        <span className="h-2.5 w-2.5 rounded-xs bg-emerald-500" />
+        جاری
+      </span>
+      <span className="inline-flex items-center gap-1">
+        <span className="h-2.5 w-2.5 rounded-xs bg-sky-500" />
+        پس‌انداز
+      </span>
     </div>
   );
 }
