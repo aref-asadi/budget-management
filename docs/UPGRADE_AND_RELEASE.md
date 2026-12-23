@@ -26,8 +26,8 @@ keytool -genkey -v \
   - در لینوکس/مک: `base64 -w 0 hesabyar-release.keystore`
   - در ویندوز (PowerShell): `[Convert]::ToBase64String([IO.File]::ReadAllBytes("hesabyar-release.keystore")) | Set-Clipboard`
 
-### گام ۲: ثبت Secrets در مخزن گیت‌هاب
-در مسیر **GitHub Repo → Settings → Secrets and variables → Actions → New repository secret** این ۴ مقدار را ثبت کنید:
+### گام ۲: ثبت Secrets در مخزن اصلی (`aref-asadi/budget-management`)
+در مسیر **Settings → Secrets and variables → Actions → New repository secret** در ریپوی اصلی (`aref-asadi/budget-management`) این ۴ مقدار را ثبت کنید (در صورت نیاز به تست APK امضاشده روی فورک `contrarianist/budget-management`، می‌توان دقیقاً همین ۴ مقدار را در فورک نیز ثبت کرد):
 | نام Secret | مقدار |
 | :--- | :--- |
 | `ANDROID_KEYSTORE_BASE64` | متن Base64 فایل `hesabyar-release.keystore` |
@@ -62,8 +62,8 @@ keytool -genkey -v \
 ---
 
 ## ۴. چک‌لیست انتشار نسخه جدید (Release Checklist)
-1. افزایش نسخه در `package.json` (مثلاً `2.0.0` → `2.0.1`).
-2. در صورت تغییر اسکیمای دیتابیس، افزودن `this.version(N)` جدید + `.upgrade()` در `src/db/database.ts`.
-3. تست محلی با `npm run build`.
-4. پوش روی شاخه `main` (یا اجرای دستی ورک‌فلوی `Build Android APK`).
+1. انجام تغییرات و تست محلی (`npm run build`) در فورک `contrarianist/budget-management` و مرج در `contrarianist/budget-management:main`.
+2. بازبینی نهایی (Code Review) و ایجاد Pull Request از `contrarianist:main` به ریپوی اصلی `aref-asadi/budget-management:main`.
+3. در صورت تغییر اسکیمای دیتابیس، اطمینان از وجود `this.version(N)` جدید + `.upgrade()` در `src/db/database.ts` و افزایش نسخه در `package.json`.
+4. مرج شدن PR در `aref-asadi/budget-management:main` و اجرای ورک‌فلوی `Build Android APK` در ریپوی اصلی.
 5. دانلود فایل `app-release.apk` از Artifacts و نصب مستقیم روی گوشی (آپدیت بدون نیاز به Uninstall).
