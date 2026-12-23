@@ -21,6 +21,7 @@ import {
   fromInputAmount,
   getCurrencyLabel,
   getLocalToday,
+  normalizePersianText,
   numberToPersianWords,
   parseNumericInput,
   toDateOnly,
@@ -54,6 +55,7 @@ export default function TransactionForm({
   onCancelEdit,
   onSaved,
 }: TransactionFormProps) {
+  const [date, setDate] = useState(getLocalToday());
   const [type, setType] = useState<TransactionType>('expense');
   const [accountId, setAccountId] = useState<FixedAccountId>('current');
   const [categoryId, setCategoryId] = useState('');
@@ -62,11 +64,11 @@ export default function TransactionForm({
   const [amountInput, setAmountInput] = useState('');
   const [quantityInput, setQuantityInput] = useState('');
   const [unit, setUnit] = useState('');
-  const [date, setDate] = useState(getLocalToday());
 
   const [suggestions, setSuggestions] = useState<ItemHistory[]>([]);
   const [showSuggestions, setShowSuggestions] = useState(false);
   const [unitSuggestions, setUnitSuggestions] = useState<string[]>([]);
+  const [showUnitSuggestions, setShowUnitSuggestions] = useState(false);
 
   const [smsText, setSmsText] = useState('');
   const [smsMessage, setSmsMessage] = useState('');
@@ -80,6 +82,14 @@ export default function TransactionForm({
     () => categories.filter((category) => category.type === type),
     [categories, type]
   );
+
+  const filteredUnits = useMemo(() => {
+    const q = normalizePersianText(unit);
+    if (!q) return unitSuggestions.slice(0, 8);
+    return unitSuggestions
+      .filter((u) => normalizePersianText(u).includes(q))
+      .slice(0, 8);
+  }, [unit, unitSuggestions]);
 
   const rawNumericAmount = parseNumericInput(amountInput);
   const amountToman = fromInputAmount(rawNumericAmount, formCurrency);
@@ -97,6 +107,7 @@ export default function TransactionForm({
 
   useEffect(() => {
     if (!editingTransaction) return;
+    setDate(toDateOnly(editingTransaction.date));
     setType(editingTransaction.type);
     setAccountId(editingTransaction.accountId);
     setCategoryId(editingTransaction.categoryId ?? '');
@@ -107,7 +118,6 @@ export default function TransactionForm({
     );
     setQuantityInput(editingTransaction.quantity ? String(editingTransaction.quantity) : '');
     setUnit(editingTransaction.unit ?? '');
-    setDate(toDateOnly(editingTransaction.date));
     setRawSms(editingTransaction.rawSms ?? '');
     setError('');
     setSuccess('');
@@ -304,7 +314,15 @@ export default function TransactionForm({
         }}
         className="space-y-4 rounded-2xl border border-slate-200 bg-white p-4 shadow-xs"
       >
-        {/* ۱ و ۲: نوع تراکنش و حساب در یک ردیف دو ستونه */}
+        {/* ۱: تاریخ در ابتدای فرم */}
+        <DateOnlyPicker
+          label="تاریخ"
+          value={new Date(`${date}T12:00:00`)}
+          onChange={(selectedDate) => setDate(toDateOnly(selectedDate))}
+          mode={getStoredCalendarMode()}
+        />
+
+        {/* ۲ و ۳: نوع تراکنش و حساب */}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
             <span className="mb-1.5 block text-xs font-bold text-slate-700">نوع تراکنش</span>
@@ -352,7 +370,7 @@ export default function TransactionForm({
           </div>
         </div>
 
-        {/* ۳ و ۴: دسته‌بندی و شرح (هم‌ترتیب با تقویم) */}
+        {/* ۴ و ۵: دسته‌بندی و شرح کوتاه */}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <label className="block text-xs font-bold text-slate-700">
             دسته‌بندی
@@ -409,7 +427,7 @@ export default function TransactionForm({
           </div>
         </div>
 
-        {/* ۵: مبلغ */}
+        {/* ۶: مبلغ */}
         <div>
           <div className="mb-1.5 flex items-center justify-between gap-2">
             <label htmlFor="transaction-amount" className="text-xs font-bold text-slate-700">
@@ -449,10 +467,10 @@ export default function TransactionForm({
           )}
         </div>
 
-        {/* ۶: مقدار و واحد (اختیاری) */}
-        <div className="space-y-2 rounded-xl bg-slate-50 p-3 border border-slate-200/70">
-          <div className="grid grid-cols-2 gap-2.5">
-            <label className="text-xs font-medium text-slate-700">
+        {/* ۷: مقدار و واحد (اختیاری) با لیست پیشنهادی بازشونده */}
+        <div className="space-y-1.5">
+          <div className="grid grid-cols-2 gap-3">
+            <label className="text-xs font-bold text-slate-700">
               مقدار (اختیاری)
               <input
                 type="text"
@@ -461,50 +479,58 @@ export default function TransactionForm({
                 onChange={(event) => setQuantityInput(event.target.value)}
                 placeholder="مثلاً 2 یا 1.5"
                 dir="ltr"
-                className="mt-1 h-9 w-full rounded-lg border border-slate-300 bg-white px-2.5 text-left text-sm"
+                className="mt-1.5 h-10 w-full rounded-xl border border-slate-300 bg-white px-3 text-left text-sm font-normal focus:border-emerald-700 focus:outline-none focus:ring-2 focus:ring-emerald-100"
               />
             </label>
-            <label className="text-xs font-medium text-slate-700">
-              واحد (اختیاری)
+
+            <div className="relative">
+              <label
+                htmlFor="transaction-unit"
+                className="mb-1.5 block text-xs font-bold text-slate-700"
+              >
+                واحد (اختیاری)
+              </label>
               <input
+                id="transaction-unit"
                 type="text"
                 value={unit}
-                onChange={(event) => setUnit(event.target.value)}
+                onFocus={() => setShowUnitSuggestions(true)}
+                onBlur={() => setTimeout(() => setShowUnitSuggestions(false), 150)}
+                onChange={(event) => {
+                  setUnit(event.target.value);
+                  setShowUnitSuggestions(true);
+                }}
                 placeholder="کیلوگرم، عدد، بسته..."
-                className="mt-1 h-9 w-full rounded-lg border border-slate-300 bg-white px-2.5 text-sm"
+                className="h-10 w-full rounded-xl border border-slate-300 bg-white px-3 text-sm font-normal focus:border-emerald-700 focus:outline-none focus:ring-2 focus:ring-emerald-100"
               />
-            </label>
+              {showUnitSuggestions && filteredUnits.length > 0 && (
+                <div className="absolute z-20 mt-1 max-h-44 w-full overflow-y-auto divide-y rounded-xl border border-slate-200 bg-white shadow-lg">
+                  {filteredUnits.map((suggestedUnit) => (
+                    <button
+                      key={suggestedUnit}
+                      type="button"
+                      onMouseDown={() => {
+                        setUnit(suggestedUnit);
+                        setShowUnitSuggestions(false);
+                      }}
+                      className={`w-full px-3 py-2 text-right text-xs hover:bg-emerald-50 cursor-pointer ${
+                        unit === suggestedUnit ? 'bg-emerald-50 font-bold text-emerald-800' : 'text-slate-800'
+                      }`}
+                    >
+                      {suggestedUnit}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
           </div>
-          <div className="flex flex-wrap gap-1">
-            {unitSuggestions.slice(0, 7).map((suggestedUnit) => (
-              <button
-                key={suggestedUnit}
-                type="button"
-                onClick={() => setUnit(suggestedUnit)}
-                className={`rounded-md px-2 py-0.5 text-[11px] cursor-pointer ${
-                  unit === suggestedUnit
-                    ? 'bg-emerald-700 text-white font-medium'
-                    : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-100'
-                }`}
-              >
-                {suggestedUnit}
-              </button>
-            ))}
-          </div>
+
           {computedUnitPriceToman !== null && (
             <p className="text-xs font-medium text-emerald-800">
               قیمت هر {unit.trim() || 'واحد'}: {formatMoney(computedUnitPriceToman, formCurrency)}
             </p>
           )}
         </div>
-
-        {/* ۷: تاریخ */}
-        <DateOnlyPicker
-          label="تاریخ"
-          value={new Date(`${date}T12:00:00`)}
-          onChange={(selectedDate) => setDate(toDateOnly(selectedDate))}
-          mode={getStoredCalendarMode()}
-        />
 
         {error && (
           <p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800">
@@ -518,19 +544,19 @@ export default function TransactionForm({
           </p>
         )}
 
-        <div className="flex flex-col gap-2 sm:flex-row">
+        <div className="flex flex-col gap-2 pt-1 sm:flex-row">
           <button
             type="submit"
-            className="h-11 flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-700 px-4 text-sm font-bold text-white hover:bg-emerald-800 cursor-pointer"
+            className="w-full sm:flex-1 min-h-11 py-2.5 inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-700 px-4 text-sm font-bold text-white hover:bg-emerald-800 cursor-pointer"
           >
-            <CheckCircle2 className="h-4 w-4" />
-            {editing ? 'ذخیره تغییرات' : 'ثبت تراکنش'}
+            <CheckCircle2 className="h-4 w-4 shrink-0" />
+            <span>{editing ? 'ذخیره تغییرات' : 'ثبت تراکنش'}</span>
           </button>
           {!editing && rawSms && (
             <button
               type="button"
               onClick={() => save('pending')}
-              className="h-11 rounded-xl border border-amber-400 bg-amber-50 px-4 text-xs font-bold text-amber-900 cursor-pointer"
+              className="w-full sm:w-auto min-h-11 py-2.5 rounded-xl border border-amber-400 bg-amber-50 px-4 text-xs font-bold text-amber-900 cursor-pointer"
             >
               ذخیره در معلق‌ها
             </button>
@@ -539,7 +565,7 @@ export default function TransactionForm({
             <button
               type="button"
               onClick={onCancelEdit}
-              className="h-11 rounded-xl border border-slate-300 px-4 text-sm cursor-pointer"
+              className="w-full sm:w-auto min-h-11 py-2.5 rounded-xl border border-slate-300 px-4 text-sm cursor-pointer"
             >
               انصراف
             </button>
