@@ -1,7 +1,8 @@
 import { Capacitor, registerPlugin, type PluginListenerHandle } from '@capacitor/core';
 import { App as CapApp } from '@capacitor/app';
-import { createTransaction, db, findDuplicateSmsTransaction } from '../db/database';
+import { createTransaction, findDuplicateSmsTransaction } from '../db/database';
 import { parseBankSms } from '../utils/smsParser';
+import { toDateOnly } from '../utils/format';
 
 export interface BankSmsEvent {
   body: string;
@@ -52,21 +53,16 @@ export async function triggerTestBankNotification(sampleText: string): Promise<v
 }
 
 async function saveSmsDirectlyToPendingInbox(event: BankSmsEvent): Promise<void> {
-  const accounts = await db.accounts.filter((a) => a.syncStatus !== 'pending_delete').toArray();
-  const activeAccounts = accounts.filter((a) => !a.isArchived);
-  const parsed = parseBankSms(event.body, activeAccounts);
-
-  const accountId = parsed.matchedAccountId ?? activeAccounts[0]?.id;
-  if (!accountId) return;
-
-  const resolvedDateIso = parsed.dateIso ?? new Date(event.timestamp ?? Date.now()).toISOString();
+  const parsed = parseBankSms(event.body, 'current');
+  const accountId = parsed.matchedAccountId ?? 'current';
+  const resolvedDate = parsed.dateIso ?? toDateOnly(new Date(event.timestamp ?? Date.now()));
 
   // جلوگیری از ثبت مجدد پیامک بانکی تکراری در صندوق معلق‌ها
   const duplicate = await findDuplicateSmsTransaction({
     rawSms: event.body,
     amountToman: parsed.amountToman,
     type: parsed.type === 'income' ? 'income' : 'expense',
-    dateIso: resolvedDateIso,
+    dateIso: resolvedDate,
   });
   if (duplicate) return;
 
@@ -74,7 +70,7 @@ async function saveSmsDirectlyToPendingInbox(event: BankSmsEvent): Promise<void>
     type: parsed.type === 'income' ? 'income' : 'expense',
     status: 'pending',
     amount: parsed.amountToman ?? 0,
-    date: resolvedDateIso,
+    date: resolvedDate,
     accountId,
     description: parsed.bankName ? `تراکنش ${parsed.bankName}` : 'تراکنش پیامکی',
     rawSms: event.body,

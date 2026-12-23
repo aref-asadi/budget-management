@@ -113,12 +113,52 @@ export function formatToman(value: number): string {
   return `${sign}${formatNumber(Math.abs(value))} تومان`;
 }
 
+export function toDateOnly(value: string | Date): string {
+  if (value instanceof Date) {
+    if (Number.isNaN(value.getTime())) throw new Error('تاریخ واردشده معتبر نیست.');
+    return getLocalDateKey(value);
+  }
+  const dateOnlyMatch = value.match(/^(\d{4}-\d{2}-\d{2})$/);
+  if (dateOnlyMatch) {
+    const [year, month, day] = dateOnlyMatch[1].split('-').map(Number);
+    const date = new Date(year, month - 1, day, 12);
+    if (
+      date.getFullYear() !== year ||
+      date.getMonth() !== month - 1 ||
+      date.getDate() !== day
+    ) {
+      throw new Error('تاریخ واردشده معتبر نیست.');
+    }
+    return dateOnlyMatch[1];
+  }
+  const parsed = new Date(value);
+  if (Number.isNaN(parsed.getTime())) throw new Error('تاریخ واردشده معتبر نیست.');
+  return getLocalDateKey(parsed);
+}
+
+export function getLocalToday(): string {
+  return getLocalDateKey(new Date());
+}
+
+function getLocalDateKey(date: Date): string {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
+function dateOnlyAsLocalDate(value: string): Date {
+  const date = toDateOnly(value);
+  const [year, month, day] = date.split('-').map(Number);
+  return new Date(year, month - 1, day, 12);
+}
+
 export function rialToToman(rial: number): number {
   return Math.round(rial / 10);
 }
 
 export function formatJalaliDate(isoDate: string): string {
-  const date = new Date(isoDate);
+  const date = dateOnlyAsLocalDate(isoDate);
   if (Number.isNaN(date.getTime())) return '';
   return new Intl.DateTimeFormat('fa-IR-u-ca-persian', {
     year: 'numeric',
@@ -128,14 +168,12 @@ export function formatJalaliDate(isoDate: string): string {
 }
 
 export function formatJalaliDateTime(isoDate: string): string {
-  const date = new Date(isoDate);
+  const date = dateOnlyAsLocalDate(isoDate);
   if (Number.isNaN(date.getTime())) return '';
   return new Intl.DateTimeFormat('fa-IR-u-ca-persian', {
     year: 'numeric',
     month: '2-digit',
     day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
   }).format(date);
 }
 

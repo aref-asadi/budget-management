@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react';
 import { Download, FileSpreadsheet, ShieldCheck, Upload } from 'lucide-react';
-import type { Account, Category, Transaction } from '../types/finance';
+import type { Category, Transaction } from '../types/finance';
 import {
   exportBackupJson,
   exportTransactionsCsv,
@@ -9,13 +9,11 @@ import {
 import { toPersianDigits } from '../utils/format';
 
 interface BackupSectionProps {
-  accounts: Account[];
   categories: Category[];
   transactions: Transaction[];
 }
 
 export default function BackupSection({
-  accounts,
   categories,
   transactions,
 }: BackupSectionProps) {
@@ -29,7 +27,7 @@ export default function BackupSection({
   };
 
   const handleExportCsv = () => {
-    exportTransactionsCsv(transactions, accounts, categories);
+    exportTransactionsCsv(transactions, categories);
     setMessage({
       type: 'success',
       text: 'فایل اکسل تراکنش‌ها (CSV با پشتیبانی فارسی) دانلود شد.',
@@ -55,9 +53,9 @@ export default function BackupSection({
       const stats = await importBackupJson(text, restoreMode);
       setMessage({
         type: 'success',
-        text: `بازیابی انجام شد: ${toPersianDigits(stats.accounts)} حساب، ${toPersianDigits(
-          stats.categories
-        )} دسته‌بندی و ${toPersianDigits(stats.transactions)} تراکنش.`,
+        text: `بازیابی انجام شد: ${toPersianDigits(stats.categories)} دسته‌بندی و ${toPersianDigits(
+          stats.transactions
+        )} تراکنش.`,
       });
     } catch (err) {
       setMessage({

@@ -1,61 +1,32 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Check, Clock, Inbox as InboxIcon, Trash2 } from 'lucide-react';
-import type { Account, Category, ItemHistory, Transaction } from '../types/finance';
-import {
-  deleteTransaction,
-  getSuggestedUnits,
-  searchItemHistory,
-  updateTransaction,
-} from '../db/database';
-import {
-  formatJalaliDateTime,
-  formatToman,
-  parseNumericInput,
-  toPersianDigits,
-} from '../utils/format';
+import { deleteTransaction, searchItemHistory, updateTransaction } from '../db/database';
+import type { Category, ItemHistory, Transaction } from '../types/finance';
+import { FIXED_ACCOUNTS } from '../types/finance';
+import { formatJalaliDate, formatToman, toPersianDigits } from '../utils/format';
 
 interface InboxViewProps {
   transactions: Transaction[];
-  accounts: Account[];
   categories: Category[];
   privacyMode: boolean;
 }
 
-export default function InboxView({
-  transactions,
-  accounts,
-  categories,
-  privacyMode,
-}: InboxViewProps) {
+export default function InboxView({ transactions, categories, privacyMode }: InboxViewProps) {
   const pendingTransactions = useMemo(
     () =>
       transactions
-        .filter((tx) => tx.status === 'pending' && tx.syncStatus !== 'pending_delete')
+        .filter((transaction) => transaction.status === 'pending')
         .sort((a, b) => b.date.localeCompare(a.date)),
     [transactions]
   );
-
-  const accountMap = useMemo(
-    () => Object.fromEntries(accounts.map((a) => [a.id, a])),
-    [accounts]
-  );
-
   const [activeId, setActiveId] = useState<string | null>(null);
-  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [description, setDescription] = useState('');
   const [categoryId, setCategoryId] = useState('');
-  const [quantityInput, setQuantityInput] = useState('');
-  const [unit, setUnit] = useState('');
   const [suggestions, setSuggestions] = useState<ItemHistory[]>([]);
   const [showSuggestions, setShowSuggestions] = useState(false);
-  const [unitSuggestions, setUnitSuggestions] = useState<string[]>([]);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
   useEffect(() => {
-    getSuggestedUnits().then(setUnitSuggestions);
-  }, []);
-
-  useEffect(() => {
-    if (!activeId) return;
     let cancelled = false;
     searchItemHistory(description, 5).then((items) => {
       if (!cancelled) setSuggestions(items);
@@ -63,268 +34,150 @@ export default function InboxView({
     return () => {
       cancelled = true;
     };
-  }, [description, activeId]);
+  }, [description]);
 
-  const openEditor = (tx: Transaction) => {
-    setConfirmDeleteId(null);
-    setActiveId(tx.id);
-    setDescription(tx.description === 'تراکنش بدون شرح' ? '' : tx.description);
-    setCategoryId(tx.categoryId ?? '');
-    setQuantityInput(tx.quantity ? String(tx.quantity) : '');
-    setUnit(tx.unit ?? '');
+  const openEditor = (transaction: Transaction) => {
+    setActiveId(transaction.id);
+    setDescription(transaction.description === 'تراکنش بدون شرح' ? '' : transaction.description);
+    setCategoryId(transaction.categoryId ?? '');
   };
 
-  const handleComplete = async (tx: Transaction) => {
-    const qty = parseNumericInput(quantityInput);
-    await updateTransaction(tx.id, {
+  const completeTransaction = async (transaction: Transaction) => {
+    await updateTransaction(transaction.id, {
       status: 'completed',
-      description: description.trim() || tx.description,
+      description: description.trim() || transaction.description,
       categoryId: categoryId || undefined,
-      quantity: qty > 0 ? qty : undefined,
-      unit: unit.trim() || undefined,
     });
     setActiveId(null);
-    getSuggestedUnits().then(setUnitSuggestions);
   };
 
-  if (pendingTransactions.length === 0) {
+  if (!pendingTransactions.length) {
     return (
-      <div className="bg-white rounded-2xl border border-slate-200 p-10 text-center space-y-3 shadow-xs">
-        <div className="w-12 h-12 rounded-2xl bg-emerald-50 text-emerald-600 flex items-center justify-center mx-auto">
-          <InboxIcon className="w-6 h-6" />
-        </div>
-        <h3 className="font-bold text-base text-slate-800">صندوق معلق‌ها خالی است</h3>
-        <p className="text-xs text-slate-500 max-w-sm mx-auto leading-relaxed">
-          هر زمان تراکنشی را با گزینه «بعداً مشخص می‌کنم» یا از طریق پیامک بانکی ذخیره کنید، اینجا
-          منتظر دسته‌بندی سریع شما می‌ماند.
-        </p>
-      </div>
+      <section className="space-y-3 rounded-2xl border border-slate-200 bg-white p-10 text-center shadow-xs">
+        <InboxIcon className="mx-auto h-10 w-10 text-emerald-700" />
+        <h3 className="text-lg font-bold text-slate-900">صندوق معلق‌ها خالی است</h3>
+        <p className="text-base text-slate-600">تراکنش‌های پیامکیِ نیازمند بررسی در اینجا دیده می‌شوند.</p>
+      </section>
     );
   }
 
   return (
-    <div className="space-y-4">
-      <div className="flex items-center justify-between">
-        <div>
-          <h3 className="font-bold text-base text-slate-800">
-            تراکنش‌های در انتظار تعیین تکلیف ({toPersianDigits(pendingTransactions.length)})
-          </h3>
-          <p className="text-xs text-slate-500 mt-0.5">
-            روی هر مورد بزنید تا سریع شرح و دسته‌بندی آن را مشخص کنید.
-          </p>
-        </div>
-      </div>
-
-      <div className="space-y-3">
-        {pendingTransactions.map((tx) => {
-          const isEditing = activeId === tx.id;
-          const isConfirmingDelete = confirmDeleteId === tx.id;
-          const acc = accountMap[tx.accountId];
-          const availableCategories = categories.filter(
-            (c) => c.type === (tx.type === 'income' ? 'income' : 'expense')
-          );
-
-          return (
-            <div
-              key={tx.id}
-              className="bg-white rounded-2xl border border-amber-200/80 shadow-xs overflow-hidden"
-            >
-              <div className="p-4 flex flex-wrap items-center justify-between gap-3">
-                <div className="flex items-start gap-3">
-                  <span className="w-9 h-9 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center shrink-0 mt-0.5">
-                    <Clock className="w-5 h-5" />
-                  </span>
-                  <div>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span
-                        className={`text-base font-bold ${
-                          tx.type === 'income' ? 'text-emerald-600' : 'text-rose-600'
-                        } ${privacyMode ? 'blur-md select-none' : ''}`}
-                      >
-                        {tx.type === 'income' ? '+' : '−'} {formatToman(tx.amount)}
-                      </span>
-                      <span className="text-[11px] px-2 py-0.5 rounded-full bg-slate-100 text-slate-600">
-                        {acc?.name ?? 'حساب نامشخص'}
-                      </span>
-                    </div>
-                    <p className="text-xs text-slate-500 mt-1">
-                      {tx.description} • {formatJalaliDateTime(tx.date)}
-                    </p>
-                  </div>
-                </div>
-
-                <div className="flex items-center gap-2">
+    <section className="space-y-4">
+      <h3 className="text-lg font-bold text-slate-900">
+        تراکنش‌های در انتظار بررسی ({toPersianDigits(pendingTransactions.length)})
+      </h3>
+      {pendingTransactions.map((transaction) => {
+        const categoriesForType = categories.filter((category) => category.type === transaction.type);
+        const editing = activeId === transaction.id;
+        return (
+          <article key={transaction.id} className="space-y-3 rounded-2xl border border-amber-200 bg-white p-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <p className={`text-lg font-bold ${transaction.type === 'income' ? 'text-emerald-700' : 'text-rose-700'} ${privacyMode ? 'blur-md' : ''}`}>
+                  {transaction.type === 'income' ? '+' : '−'} {formatToman(transaction.amount)}
+                </p>
+                <p className="text-sm text-slate-700">
+                  {transaction.description} · {FIXED_ACCOUNTS[transaction.accountId].label} ·{' '}
+                  {formatJalaliDate(transaction.date)}
+                </p>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => (editing ? setActiveId(null) : openEditor(transaction))}
+                  className="min-h-11 rounded-xl bg-emerald-700 px-4 text-sm font-bold text-white cursor-pointer"
+                >
+                  {editing ? 'بستن' : 'تکمیل'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmDeleteId(confirmDeleteId === transaction.id ? null : transaction.id)}
+                  className="min-h-11 inline-flex items-center gap-2 rounded-xl border border-rose-300 px-4 text-sm font-medium text-rose-800 cursor-pointer"
+                >
+                  <Trash2 className="h-4 w-4" /> حذف
+                </button>
+              </div>
+            </div>
+            {transaction.rawSms && (
+              <p className="whitespace-pre-line rounded-xl bg-slate-50 p-3 text-sm text-slate-700">{transaction.rawSms}</p>
+            )}
+            {confirmDeleteId === transaction.id && (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-200 bg-rose-50 p-3 text-sm text-rose-900">
+                <span>این تراکنش حذف شود؟</span>
+                <div className="flex gap-2">
+                  <button type="button" onClick={() => setConfirmDeleteId(null)} className="min-h-11 rounded-lg border bg-white px-3 cursor-pointer">انصراف</button>
                   <button
                     type="button"
-                    onClick={() => (isEditing ? setActiveId(null) : openEditor(tx))}
-                    className="px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-medium cursor-pointer"
+                    onClick={async () => {
+                      await deleteTransaction(transaction.id);
+                      setConfirmDeleteId(null);
+                    }}
+                    className="min-h-11 rounded-lg bg-rose-700 px-3 font-bold text-white cursor-pointer"
                   >
-                    {isEditing ? 'بستن' : 'تکمیل سریع'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setConfirmDeleteId(isConfirmingDelete ? null : tx.id)}
-                    title="حذف"
-                    className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 cursor-pointer"
-                  >
-                    <Trash2 className="w-4 h-4" />
+                    بله، حذف شود
                   </button>
                 </div>
               </div>
-
-              {isConfirmingDelete && (
-                <div className="mx-4 mb-3 px-3 py-2 rounded-xl bg-rose-50 border border-rose-200 flex flex-wrap items-center justify-between gap-2 text-xs text-rose-900">
-                  <span>این تراکنش معلق حذف شود؟</span>
-                  <div className="flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => setConfirmDeleteId(null)}
-                      className="px-2.5 py-1 rounded-lg bg-white border border-rose-200 text-slate-700 cursor-pointer"
-                    >
-                      انصراف
-                    </button>
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        await deleteTransaction(tx.id);
-                        setConfirmDeleteId(null);
-                      }}
-                      className="px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-medium cursor-pointer"
-                    >
-                      بله، حذف شود
-                    </button>
-                  </div>
-                </div>
-              )}
-
-              {tx.rawSms && (
-                <div className="mx-4 mb-3 p-2.5 rounded-xl bg-slate-50 border border-slate-100 text-[11px] text-slate-600 whitespace-pre-line">
-                  {tx.rawSms}
-                </div>
-              )}
-
-              {isEditing && (
-                <div className="px-4 pb-4 pt-3 border-t border-slate-100 bg-slate-50/60 space-y-3">
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div className="relative">
-                      <label className="block text-xs font-medium text-slate-700 mb-1">
-                        شرح تراکنش
-                      </label>
-                      <input
-                        type="text"
-                        value={description}
-                        onFocus={() => setShowSuggestions(true)}
-                        onBlur={() => setTimeout(() => setShowSuggestions(false), 180)}
-                        onChange={(e) => {
-                          setDescription(e.target.value);
-                          setShowSuggestions(true);
-                        }}
-                        placeholder="این تراکنش برای چه بود؟"
-                        className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
-                      />
-                      {showSuggestions && suggestions.length > 0 && (
-                        <div className="absolute z-20 mt-1 inset-x-0 bg-white rounded-xl border border-slate-200 shadow-lg divide-y divide-slate-100">
-                          {suggestions.map((item) => (
-                            <button
-                              key={item.id}
-                              type="button"
-                              onMouseDown={() => {
-                                setDescription(item.title);
-                                if (item.lastCategoryId) setCategoryId(item.lastCategoryId);
-                                if (item.lastUnit) setUnit(item.lastUnit);
-                                if (item.lastQuantity && !quantityInput) {
-                                  setQuantityInput(String(item.lastQuantity));
-                                }
-                                setShowSuggestions(false);
-                              }}
-                              className="w-full px-3 py-2 text-right text-xs hover:bg-emerald-50 flex items-center justify-between cursor-pointer"
-                            >
-                              <span className="font-medium text-slate-800">{item.title}</span>
-                              {item.lastUnit && (
-                                <span className="text-slate-400">واحد: {item.lastUnit}</span>
-                              )}
-                            </button>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-
-                    {tx.type !== 'transfer' && (
-                      <div>
-                        <label className="block text-xs font-medium text-slate-700 mb-1">
-                          دسته‌بندی
-                        </label>
-                        <select
-                          value={categoryId}
-                          onChange={(e) => setCategoryId(e.target.value)}
-                          className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
+            )}
+            {editing && (
+              <div className="grid gap-3 border-t border-slate-100 pt-3 sm:grid-cols-2">
+                <div className="relative">
+                  <label className="mb-1 block text-sm font-medium text-slate-800">شرح کوتاه</label>
+                  <input
+                    value={description}
+                    onFocus={() => setShowSuggestions(true)}
+                    onBlur={() => setTimeout(() => setShowSuggestions(false), 150)}
+                    onChange={(event) => {
+                      setDescription(event.target.value);
+                      setShowSuggestions(true);
+                    }}
+                    className="min-h-11 w-full rounded-xl border border-slate-300 px-3 text-base"
+                    placeholder="شرح تراکنش"
+                  />
+                  {showSuggestions && suggestions.length > 0 && (
+                    <div className="absolute z-10 mt-1 w-full divide-y rounded-xl border bg-white shadow-lg">
+                      {suggestions.map((item) => (
+                        <button
+                          key={item.id}
+                          type="button"
+                          onMouseDown={() => {
+                            setDescription(item.title);
+                            if (item.lastCategoryId) setCategoryId(item.lastCategoryId);
+                          }}
+                          className="min-h-11 w-full px-3 text-right text-sm hover:bg-emerald-50 cursor-pointer"
                         >
-                          <option value="">انتخاب دسته‌بندی...</option>
-                          {availableCategories.map((cat) => (
-                            <option key={cat.id} value={cat.id}>
-                              {cat.name}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-                    )}
-                  </div>
-
-                  {tx.type !== 'transfer' && (
-                    <div className="space-y-2">
-                      <div className="grid grid-cols-2 gap-3">
-                        <input
-                          type="text"
-                          inputMode="decimal"
-                          value={quantityInput}
-                          onChange={(e) => setQuantityInput(e.target.value)}
-                          placeholder="مقدار (اختیاری)"
-                          dir="ltr"
-                          className="w-full rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs text-left"
-                        />
-                        <input
-                          type="text"
-                          value={unit}
-                          onChange={(e) => setUnit(e.target.value)}
-                          placeholder="واحد (مثلاً کیلوگرم، عدد)"
-                          className="w-full rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs"
-                        />
-                      </div>
-                      <div className="flex flex-wrap gap-1">
-                        {unitSuggestions.slice(0, 6).map((u) => (
-                          <button
-                            key={u}
-                            type="button"
-                            onClick={() => setUnit(u)}
-                            className={`px-2 py-0.5 rounded-md text-[11px] cursor-pointer ${
-                              unit === u
-                                ? 'bg-emerald-600 text-white'
-                                : 'bg-white border border-slate-200 text-slate-600'
-                            }`}
-                          >
-                            {u}
-                          </button>
-                        ))}
-                      </div>
+                          {item.title}
+                        </button>
+                      ))}
                     </div>
                   )}
-
-                  <div className="flex justify-end">
-                    <button
-                      type="button"
-                      onClick={() => handleComplete(tx)}
-                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer"
-                    >
-                      <Check className="w-4 h-4" />
-                      <span>تایید و تکمیل تراکنش</span>
-                    </button>
-                  </div>
                 </div>
-              )}
-            </div>
-          );
-        })}
-      </div>
-    </div>
+                <label className="text-sm font-medium text-slate-800">
+                  دسته‌بندی
+                  <select
+                    value={categoryId}
+                    onChange={(event) => setCategoryId(event.target.value)}
+                    className="mt-1 min-h-11 w-full rounded-xl border border-slate-300 bg-white px-3 text-base"
+                  >
+                    <option value="">انتخاب دسته‌بندی</option>
+                    {categoriesForType.map((category) => (
+                      <option key={category.id} value={category.id}>{category.name}</option>
+                    ))}
+                  </select>
+                </label>
+                <button
+                  type="button"
+                  onClick={() => completeTransaction(transaction)}
+                  className="min-h-11 inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-700 px-4 text-sm font-bold text-white cursor-pointer sm:col-span-2"
+                >
+                  <Check className="h-5 w-5" /> تأیید و تکمیل تراکنش
+                </button>
+              </div>
+            )}
+            {!editing && <span className="inline-flex items-center gap-1 text-sm text-amber-800"><Clock className="h-4 w-4" /> در انتظار بررسی</span>}
+          </article>
+        );
+      })}
+    </section>
   );
 }

@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react';
-import { Cloud, Eye, EyeOff, ShieldCheck, SlidersHorizontal, Tag } from 'lucide-react';
-import type { Account, Category, Transaction } from '../types/finance';
+import { useState } from 'react';
+import { Eye, EyeOff, ShieldCheck, SlidersHorizontal, Tag } from 'lucide-react';
+import type { Category, Transaction } from '../types/finance';
 import {
   getStoredCalendarMode,
   setStoredCalendarMode,
@@ -8,46 +8,35 @@ import {
 } from '../utils/jalali';
 import CategoriesView from './CategoriesView';
 import BackupSection from './BackupSection';
-import CloudSyncSection from './CloudSyncSection';
 import AndroidSmsSection from './AndroidSmsSection';
 
-export type SettingsTab = 'categories' | 'general' | 'backup' | 'sync';
+export type SettingsTab = 'categories' | 'general' | 'backup';
 
 interface SettingsViewProps {
-  accounts: Account[];
   categories: Category[];
   transactions: Transaction[];
   privacyMode: boolean;
   onTogglePrivacyMode: () => void;
-  isOnline: boolean;
-  pendingLocalChanges: number;
   initialSubTab?: SettingsTab;
-  initialInviteCode?: string;
-  onClearInitialInviteCode?: () => void;
 }
 
 const DEFAULT_CURRENCY_KEY = 'hesabyar_default_currency';
-
 const SETTINGS_TABS: { id: SettingsTab; label: string; icon: typeof Tag }[] = [
   { id: 'categories', label: 'دسته‌بندی‌ها و بودجه', icon: Tag },
   { id: 'general', label: 'تنظیمات عمومی', icon: SlidersHorizontal },
   { id: 'backup', label: 'پشتیبان‌گیری و اکسل', icon: ShieldCheck },
-  { id: 'sync', label: 'همگام‌سازی و خانواده', icon: Cloud },
 ];
 
 export default function SettingsView({
-  accounts,
   categories,
   transactions,
   privacyMode,
   onTogglePrivacyMode,
-  isOnline,
-  pendingLocalChanges,
   initialSubTab,
-  initialInviteCode,
-  onClearInitialInviteCode,
 }: SettingsViewProps) {
-  const [activeSubTab, setActiveSubTab] = useState<SettingsTab>(initialSubTab ?? 'categories');
+  const [activeSubTab, setActiveSubTab] = useState<SettingsTab>(
+    initialSubTab ?? 'categories'
+  );
   const [defaultCurrency, setDefaultCurrency] = useState<'toman' | 'rial'>(() =>
     localStorage.getItem(DEFAULT_CURRENCY_KEY) === 'rial' ? 'rial' : 'toman'
   );
@@ -55,45 +44,34 @@ export default function SettingsView({
     getStoredCalendarMode()
   );
 
-  useEffect(() => {
-    if (initialSubTab) {
-      setActiveSubTab(initialSubTab);
-    }
-  }, [initialSubTab]);
-
-  const handleCurrencyChange = (next: 'toman' | 'rial') => {
+  const changeCurrency = (next: 'toman' | 'rial') => {
     setDefaultCurrency(next);
     localStorage.setItem(DEFAULT_CURRENCY_KEY, next);
   };
-
-  const handleCalendarChange = (next: CalendarMode) => {
+  const changeCalendar = (next: CalendarMode) => {
     setDefaultCalendar(next);
     setStoredCalendarMode(next);
   };
 
   return (
     <div className="space-y-5">
-      {/* نوار تب‌های تنظیمات */}
-      <div className="flex flex-wrap gap-2 bg-white p-1.5 rounded-2xl border border-slate-200 shadow-xs">
-        {SETTINGS_TABS.map(({ id, label, icon: Icon }) => {
-          const active = activeSubTab === id;
-          return (
-            <button
-              key={id}
-              type="button"
-              onClick={() => setActiveSubTab(id)}
-              className={`flex-1 min-w-[130px] inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl text-xs font-medium transition-colors cursor-pointer ${
-                active
-                  ? 'bg-emerald-600 text-white shadow-xs'
-                  : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
-              }`}
-            >
-              <Icon className="w-4 h-4" />
-              <span>{label}</span>
-            </button>
-          );
-        })}
-      </div>
+      <nav className="flex flex-wrap gap-2 rounded-2xl border border-slate-200 bg-white p-1.5 shadow-xs">
+        {SETTINGS_TABS.map(({ id, label, icon: Icon }) => (
+          <button
+            key={id}
+            type="button"
+            onClick={() => setActiveSubTab(id)}
+            className={`min-h-11 flex-1 min-w-[150px] inline-flex items-center justify-center gap-2 rounded-xl px-3 text-sm font-medium cursor-pointer ${
+              activeSubTab === id
+                ? 'bg-emerald-700 text-white'
+                : 'text-slate-700 hover:bg-slate-100'
+            }`}
+          >
+            <Icon className="h-5 w-5" />
+            {label}
+          </button>
+        ))}
+      </nav>
 
       {activeSubTab === 'categories' && (
         <CategoriesView categories={categories} privacyMode={privacyMode} />
@@ -101,126 +79,81 @@ export default function SettingsView({
 
       {activeSubTab === 'general' && (
         <div className="space-y-5">
-          <section className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs space-y-5">
+          <section className="space-y-5 rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
             <div>
-              <h3 className="font-bold text-base text-slate-800">ترجیحات کاربری</h3>
-              <p className="text-xs text-slate-500 mt-0.5">
-                تنظیمات دلخواه نمایش و ثبت تراکنش‌ها روی این دستگاه ذخیره می‌شود.
+              <h3 className="text-lg font-bold text-slate-900">ترجیحات کاربری</h3>
+              <p className="mt-1 text-sm text-slate-600">
+                این تنظیمات فقط روی همین دستگاه ذخیره می‌شوند.
               </p>
             </div>
 
-            {/* تقویم پیش‌فرض */}
-            <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-slate-100">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-4">
               <div>
-                <p className="text-sm font-medium text-slate-800">تقویم پیش‌فرض</p>
-                <p className="text-xs text-slate-500 mt-0.5">
-                  تقویم اولیه در فرم ثبت تراکنش و صفحه تقویم؛ در هر صفحه نیز قابل تغییر سریع است.
-                </p>
+                <p className="text-base font-medium text-slate-900">تقویم پیش‌فرض</p>
+                <p className="text-sm text-slate-600">شمسی یا میلادی</p>
               </div>
-              <div className="inline-flex rounded-xl bg-slate-100 p-1 text-xs">
-                <button
-                  type="button"
-                  onClick={() => handleCalendarChange('jalali')}
-                  className={`px-3.5 py-1.5 rounded-lg font-medium cursor-pointer ${
-                    defaultCalendar === 'jalali'
-                      ? 'bg-white text-slate-900 shadow-xs'
-                      : 'text-slate-600'
-                  }`}
-                >
-                  شمسی
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleCalendarChange('gregorian')}
-                  className={`px-3.5 py-1.5 rounded-lg font-medium cursor-pointer ${
-                    defaultCalendar === 'gregorian'
-                      ? 'bg-white text-slate-900 shadow-xs'
-                      : 'text-slate-600'
-                  }`}
-                >
-                  میلادی
-                </button>
+              <div className="inline-flex min-h-11 rounded-xl bg-slate-100 p-1">
+                {(['jalali', 'gregorian'] as const).map((mode) => (
+                  <button
+                    key={mode}
+                    type="button"
+                    onClick={() => changeCalendar(mode)}
+                    className={`rounded-lg px-4 text-sm font-medium cursor-pointer ${
+                      defaultCalendar === mode ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-700'
+                    }`}
+                  >
+                    {mode === 'jalali' ? 'شمسی' : 'میلادی'}
+                  </button>
+                ))}
               </div>
             </div>
 
-            {/* واحد پول پیش‌فرض */}
-            <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-slate-100">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-4">
               <div>
-                <p className="text-sm font-medium text-slate-800">واحد پول پیش‌فرض در فرم ثبت</p>
-                <p className="text-xs text-slate-500 mt-0.5">
-                  مبالغ به‌صورت داخلی بر حسب تومان ذخیره می‌شوند؛ این گزینه فقط حالت اولیه ورودی را
-                  تعیین می‌کند.
-                </p>
+                <p className="text-base font-medium text-slate-900">واحد پول پیش‌فرض</p>
+                <p className="text-sm text-slate-600">مبالغ به تومان ذخیره می‌شوند.</p>
               </div>
-              <div className="inline-flex rounded-xl bg-slate-100 p-1 text-xs">
-                <button
-                  type="button"
-                  onClick={() => handleCurrencyChange('toman')}
-                  className={`px-3.5 py-1.5 rounded-lg font-medium cursor-pointer ${
-                    defaultCurrency === 'toman'
-                      ? 'bg-white text-slate-900 shadow-xs'
-                      : 'text-slate-600'
-                  }`}
-                >
-                  تومان
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleCurrencyChange('rial')}
-                  className={`px-3.5 py-1.5 rounded-lg font-medium cursor-pointer ${
-                    defaultCurrency === 'rial'
-                      ? 'bg-white text-slate-900 shadow-xs'
-                      : 'text-slate-600'
-                  }`}
-                >
-                  ریال
-                </button>
+              <div className="inline-flex min-h-11 rounded-xl bg-slate-100 p-1">
+                {(['toman', 'rial'] as const).map((currency) => (
+                  <button
+                    key={currency}
+                    type="button"
+                    onClick={() => changeCurrency(currency)}
+                    className={`rounded-lg px-4 text-sm font-medium cursor-pointer ${
+                      defaultCurrency === currency
+                        ? 'bg-white text-slate-900 shadow-xs'
+                        : 'text-slate-700'
+                    }`}
+                  >
+                    {currency === 'toman' ? 'تومان' : 'ریال'}
+                  </button>
+                ))}
               </div>
             </div>
 
-            {/* حالت محرمانه */}
-            <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-slate-100">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-4">
               <div>
-                <p className="text-sm font-medium text-slate-800">حالت محرمانه (مخفی کردن مبالغ)</p>
-                <p className="text-xs text-slate-500 mt-0.5">
-                  مبالغ موجودی و گزارش‌ها را تار می‌کند تا در مکان‌های عمومی قابل مشاهده نباشد.
-                </p>
+                <p className="text-base font-medium text-slate-900">حالت محرمانه</p>
+                <p className="text-sm text-slate-600">مبلغ‌ها را در صفحه مخفی می‌کند.</p>
               </div>
               <button
                 type="button"
                 onClick={onTogglePrivacyMode}
-                className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-medium transition-colors cursor-pointer ${
-                  privacyMode
-                    ? 'bg-emerald-600 text-white'
-                    : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                className={`min-h-11 inline-flex items-center gap-2 rounded-xl px-4 text-sm font-medium cursor-pointer ${
+                  privacyMode ? 'bg-emerald-700 text-white' : 'bg-slate-100 text-slate-800'
                 }`}
               >
-                {privacyMode ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                <span>{privacyMode ? 'فعال است' : 'غیرفعال'}</span>
+                {privacyMode ? <EyeOff className="h-5 w-5" /> : <Eye className="h-5 w-5" />}
+                {privacyMode ? 'فعال است' : 'غیرفعال'}
               </button>
             </div>
           </section>
-
-          {/* فقط در اپلیکیشن بومی اندروید نمایش داده می‌شود */}
           <AndroidSmsSection />
         </div>
       )}
 
       {activeSubTab === 'backup' && (
-        <BackupSection
-          accounts={accounts}
-          categories={categories}
-          transactions={transactions}
-        />
-      )}
-
-      {activeSubTab === 'sync' && (
-        <CloudSyncSection
-          isOnline={isOnline}
-          pendingLocalChanges={pendingLocalChanges}
-          initialInviteCode={initialInviteCode}
-          onClearInitialInviteCode={onClearInitialInviteCode}
-        />
+        <BackupSection categories={categories} transactions={transactions} />
       )}
     </div>
   );

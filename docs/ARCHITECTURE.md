@@ -104,14 +104,16 @@ export interface Transaction {
        categories: 'id, type, name',
        transactions: 'id, type, status, date, accountId, categoryId, createdAt',
        itemHistory: 'id, &normalizedTitle, usageCount, lastUsedAt',
+       accountOpeningBalances: 'id', // موجودی اولیه دو حساب ثابت برای حفظ موجودی قدیمی
      })
      .upgrade(async (tx) => {
        // ۱. خواندن نوع حساب‌های قدیمی برای نگاشت دقیق به current / savings
        // ۲. تبدیل تاریخ‌های ISO قدیمی (YYYY-MM-DDTHH:mm:ssZ) به 'YYYY-MM-DD'
-       // ۳. تبدیل تراکنش‌های نوع 'transfer' (در صورت وجود) یا نگاشت حساب‌ها به 'current' / 'savings'
+       // ۳. تبدیل انتقال‌های بین دو حساب ثابت به هزینه/درآمد متناظر؛ انتقال داخل یک حساب ادغام‌شده خنثی است
        // ۴. حذف فیلدهای منسوخ‌شده (note, syncStatus, toAccountId)
      });
    ```
+   موجودی اولیه حساب‌های قدیمی در `accountOpeningBalances` نگهداری می‌شود تا پس از حذف جدول حساب‌های پویا، موجودی خالص حساب‌های جاری و پس‌انداز حفظ شود.
 3. از نسخه ۲ به بعد، هر تغییر در اسکیما باید صرفاً با اضافه کردن `this.version(3)` و بالاتر انجام شود.
 
 ---
