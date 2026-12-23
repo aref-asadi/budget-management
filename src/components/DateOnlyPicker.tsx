@@ -42,18 +42,18 @@ export default function DateOnlyPicker({ label, value, onChange, mode }: DateOnl
 
   return (
     <div className="relative">
-      <label className="block text-[11px] font-medium text-slate-600 mb-1">{label}</label>
+      <label className="block text-sm font-medium text-slate-800 mb-1">{label}</label>
       <button
         type="button"
         onClick={() => setOpen((prev) => !prev)}
-        className="w-full flex items-center justify-between gap-2 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-800 hover:border-emerald-500 cursor-pointer"
+        className="w-full min-h-11 flex items-center justify-between gap-2 rounded-xl border border-slate-300 bg-white px-3 text-base text-slate-900 hover:border-emerald-700 cursor-pointer"
       >
         <span className="font-medium truncate">{formatReadableDate(value, mode)}</span>
         <CalendarIcon className="w-3.5 h-3.5 text-slate-400 shrink-0" />
       </button>
 
       {open && (
-        <div className="absolute z-30 mt-1.5 right-0 w-64 rounded-2xl border border-slate-200 bg-white p-3 shadow-lg space-y-2.5">
+        <div className="absolute z-30 mt-1.5 right-0 w-72 rounded-2xl border border-slate-200 bg-white p-3 shadow-lg space-y-2.5">
           <div className="flex items-center justify-between gap-2">
             <button
               type="button"
@@ -62,7 +62,7 @@ export default function DateOnlyPicker({ label, value, onChange, mode }: DateOnl
                 setViewYear(prev.year);
                 setViewMonth(prev.month);
               }}
-              className="p-1 rounded-lg hover:bg-slate-100 text-slate-600 cursor-pointer"
+              className="min-h-11 min-w-11 rounded-lg hover:bg-slate-100 text-slate-700 cursor-pointer"
               title="ماه قبل"
             >
               <ChevronRight className="w-4 h-4" />
@@ -79,7 +79,7 @@ export default function DateOnlyPicker({ label, value, onChange, mode }: DateOnl
                 setViewYear(next.year);
                 setViewMonth(next.month);
               }}
-              className="p-1 rounded-lg hover:bg-slate-100 text-slate-600 cursor-pointer"
+              className="min-h-11 min-w-11 rounded-lg hover:bg-slate-100 text-slate-700 cursor-pointer"
               title="ماه بعد"
             >
               <ChevronLeft className="w-4 h-4" />
@@ -106,7 +106,7 @@ export default function DateOnlyPicker({ label, value, onChange, mode }: DateOnl
                     onChange(cell.date);
                     setOpen(false);
                   }}
-                  className={`h-7 rounded-lg text-[11px] font-medium transition-colors cursor-pointer ${
+                  className={`min-h-11 rounded-lg text-sm font-medium transition-colors cursor-pointer ${
                     isSelected
                       ? 'bg-emerald-600 text-white font-bold'
                       : isToday

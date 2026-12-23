@@ -1,18 +1,51 @@
 import { db } from '../db/database';
-import type { Account, Category, ItemHistory, Transaction } from '../types/finance';
-import { formatJalaliDateTime } from './format';
+import type {
+  AccountOpeningBalance,
+  Category,
+  FixedAccountId,
+  ItemHistory,
+  Transaction,
+  TransactionStatus,
+  TransactionType,
+} from '../types/finance';
+import { formatJalaliDate, toDateOnly } from './format';
 
 export interface BackupPayload {
   app: 'hesabyar';
-  version: number;
+  schemaVersion: 2;
+  version: 2;
   exportedAt: string;
   data: {
-    accounts: Account[];
+    accountOpeningBalances: AccountOpeningBalance[];
     categories: Category[];
     transactions: Transaction[];
     itemHistory: ItemHistory[];
   };
 }
+
+type LegacyAccount = {
+  id: string;
+  name?: string;
+  type?: string;
+  initialBalance?: number;
+};
+
+type LegacyTransaction = {
+  id: string;
+  type?: string;
+  status?: string;
+  amount?: number;
+  date?: string;
+  accountId?: string;
+  toAccountId?: string;
+  categoryId?: string;
+  rawSms?: string;
+  createdAt?: string;
+  updatedAt?: string;
+  description?: string;
+  note?: string;
+  syncStatus?: string;
+};
 
 function triggerDownload(blob: Blob, filename: string): void {
   const url = URL.createObjectURL(blob);
@@ -27,80 +60,179 @@ function triggerDownload(blob: Blob, filename: string): void {
 
 function getDateStamp(): string {
   const now = new Date();
-  const y = now.getFullYear();
-  const m = String(now.getMonth() + 1).padStart(2, '0');
-  const d = String(now.getDate()).padStart(2, '0');
-  return `${y}-${m}-${d}`;
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(
+    now.getDate()
+  ).padStart(2, '0')}`;
 }
 
 export async function exportBackupJson(): Promise<void> {
-  const [accounts, categories, transactions, itemHistory] = await Promise.all([
-    db.accounts.toArray(),
+  const [accountOpeningBalances, categories, transactions, itemHistory] = await Promise.all([
+    db.accountOpeningBalances.toArray(),
     db.categories.toArray(),
     db.transactions.toArray(),
     db.itemHistory.toArray(),
   ]);
-
   const payload: BackupPayload = {
     app: 'hesabyar',
-    version: 1,
+    schemaVersion: 2,
+    version: 2,
     exportedAt: new Date().toISOString(),
-    data: {
-      accounts,
-      categories,
-      transactions,
-      itemHistory,
-    },
+    data: { accountOpeningBalances, categories, transactions, itemHistory },
   };
+  triggerDownload(
+    new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json;charset=utf-8' }),
+    `hesabyar-backup-${getDateStamp()}.json`
+  );
+}
 
-  const blob = new Blob([JSON.stringify(payload, null, 2)], {
-    type: 'application/json;charset=utf-8',
-  });
-  triggerDownload(blob, `hesabyar-backup-${getDateStamp()}.json`);
+function resolveAccount(
+  accountId: string | undefined,
+  accounts: Map<string, LegacyAccount>
+): FixedAccountId {
+  if (accountId === 'current' || accountId === 'savings') return accountId;
+  const account = accounts.get(accountId ?? '');
+  return account?.type === 'savings' || /پس.?انداز|savings?/i.test(account?.name ?? '')
+    ? 'savings'
+    : 'current';
+}
+
+function normalizeTransaction(
+  source: LegacyTransaction,
+  accounts: Map<string, LegacyAccount>
+): Transaction[] {
+  if (!source.id || !Number.isFinite(Number(source.amount))) {
+    throw new Error('یکی از تراکنش‌های فایل پشتیبان شناسه یا مبلغ معتبر ندارد.');
+  }
+  const date = toDateOnly(source.date ?? '');
+  const accountId = resolveAccount(source.accountId, accounts);
+  const status: TransactionStatus = source.status === 'pending' ? 'pending' : 'completed';
+  const common = {
+    status,
+    amount: Math.round(Number(source.amount)),
+    date,
+    rawSms: source.rawSms || undefined,
+    createdAt: source.createdAt || new Date().toISOString(),
+    updatedAt: source.updatedAt || new Date().toISOString(),
+  };
+  if (source.type === 'transfer') {
+    const destinationAccountId = resolveAccount(source.toAccountId, accounts);
+    if (destinationAccountId === accountId) return [];
+    return [
+      {
+        ...common,
+        id: `${source.id}-out`,
+        type: 'expense',
+        accountId,
+        description: `${source.description?.trim() || 'انتقال'} (انتقال به ${destinationAccountId === 'savings' ? 'پس‌انداز' : 'جاری'})`,
+      },
+      {
+        ...common,
+        id: `${source.id}-in`,
+        type: 'income',
+        accountId: destinationAccountId,
+        description: `${source.description?.trim() || 'انتقال'} (انتقال از ${accountId === 'savings' ? 'پس‌انداز' : 'جاری'})`,
+      },
+    ];
+  }
+  return [{
+    ...common,
+    id: source.id,
+    type: source.type === 'income' ? 'income' : 'expense',
+    accountId,
+    categoryId: source.categoryId || undefined,
+    description: source.description?.trim() || 'تراکنش بدون شرح',
+  }];
 }
 
 export async function importBackupJson(
   rawText: string,
   mode: 'merge' | 'replace'
-): Promise<{ accounts: number; categories: number; transactions: number; itemHistory: number }> {
-  let parsed: BackupPayload;
+): Promise<{ categories: number; transactions: number; itemHistory: number }> {
+  let parsed: {
+    app?: string;
+    version?: number;
+    schemaVersion?: number;
+    data?: Record<string, unknown>;
+  };
   try {
-    parsed = JSON.parse(rawText) as BackupPayload;
+    parsed = JSON.parse(rawText) as typeof parsed;
   } catch {
     throw new Error('فایل انتخاب‌شده ساختار JSON معتبر ندارد.');
   }
-
-  if (!parsed || parsed.app !== 'hesabyar' || !parsed.data) {
-    throw new Error('این فایل متعلق به پشتیبان حساب‌یار نیست.');
+  const schemaVersion = parsed.schemaVersion ?? parsed.version;
+  if (
+    parsed.app !== 'hesabyar' ||
+    !parsed.data ||
+    (schemaVersion !== 1 && schemaVersion !== 2)
+  ) {
+    throw new Error('این فایل متعلق به پشتیبان نسخه ۱ یا ۲ حساب‌یار نیست.');
   }
 
-  const accounts = Array.isArray(parsed.data.accounts) ? parsed.data.accounts : [];
-  const categories = Array.isArray(parsed.data.categories) ? parsed.data.categories : [];
-  const transactions = Array.isArray(parsed.data.transactions) ? parsed.data.transactions : [];
-  const itemHistory = Array.isArray(parsed.data.itemHistory) ? parsed.data.itemHistory : [];
+  const data = parsed.data;
+  const oldAccounts = Array.isArray(data.accounts) ? (data.accounts as LegacyAccount[]) : [];
+  const accountsById = new Map(oldAccounts.map((account) => [account.id, account]));
+  const rawTransactions = Array.isArray(data.transactions)
+    ? (data.transactions as LegacyTransaction[])
+    : [];
+  const transactions = rawTransactions.flatMap((transaction) =>
+    normalizeTransaction(transaction, accountsById)
+  );
+  const categories = Array.isArray(data.categories)
+    ? (data.categories as Array<Category & { syncStatus?: string }>).map(
+        ({ syncStatus: _syncStatus, ...category }) => category
+      )
+    : [];
+  const itemHistory = Array.isArray(data.itemHistory)
+    ? (data.itemHistory as ItemHistory[]).map((item) => ({
+        id: item.id,
+        title: item.title,
+        normalizedTitle: item.normalizedTitle,
+        lastCategoryId: item.lastCategoryId,
+        lastAmount: item.lastAmount,
+        usageCount: item.usageCount,
+        lastUsedAt: item.lastUsedAt,
+      }))
+    : [];
+
+  const openingBalances: Record<FixedAccountId, number> = { current: 0, savings: 0 };
+  if (Array.isArray(data.accountOpeningBalances)) {
+    for (const balance of data.accountOpeningBalances as AccountOpeningBalance[]) {
+      if (balance.id === 'current' || balance.id === 'savings') {
+        openingBalances[balance.id] = Number(balance.balance) || 0;
+      }
+    }
+  } else {
+    for (const account of oldAccounts) {
+      openingBalances[resolveAccount(account.id, accountsById)] +=
+        Number(account.initialBalance) || 0;
+    }
+  }
 
   await db.transaction(
     'rw',
-    [db.accounts, db.categories, db.transactions, db.itemHistory],
+    [db.accountOpeningBalances, db.categories, db.transactions, db.itemHistory],
     async () => {
       if (mode === 'replace') {
         await Promise.all([
-          db.accounts.clear(),
+          db.accountOpeningBalances.clear(),
           db.categories.clear(),
           db.transactions.clear(),
           db.itemHistory.clear(),
         ]);
       }
-
-      if (accounts.length > 0) await db.accounts.bulkPut(accounts);
-      if (categories.length > 0) await db.categories.bulkPut(categories);
-      if (transactions.length > 0) await db.transactions.bulkPut(transactions);
-      if (itemHistory.length > 0) await db.itemHistory.bulkPut(itemHistory);
+      await Promise.all([
+        db.accountOpeningBalances.bulkPut([
+          { id: 'current', balance: openingBalances.current },
+          { id: 'savings', balance: openingBalances.savings },
+        ]),
+        categories.length ? db.categories.bulkPut(categories) : Promise.resolve(),
+        transactions.length ? db.transactions.bulkPut(transactions) : Promise.resolve(),
+        itemHistory.length ? db.itemHistory.bulkPut(itemHistory) : Promise.resolve(),
+      ]);
     }
   );
 
   return {
-    accounts: accounts.length,
     categories: categories.length,
     transactions: transactions.length,
     itemHistory: itemHistory.length,
@@ -108,72 +240,33 @@ export async function importBackupJson(
 }
 
 function escapeCsvCell(value: string | number | undefined | null): string {
-  const str = value === undefined || value === null ? '' : String(value);
-  if (/[",\n\r]/.test(str)) {
-    return `"${str.replace(/"/g, '""')}"`;
-  }
-  return str;
+  const text = value === undefined || value === null ? '' : String(value);
+  return /[",\n\r]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
 }
 
 export function exportTransactionsCsv(
   transactions: Transaction[],
-  accounts: Account[],
   categories: Category[]
 ): void {
-  const accountMap = Object.fromEntries(accounts.map((a) => [a.id, a.name]));
-  const categoryMap = Object.fromEntries(categories.map((c) => [c.id, c.name]));
-
-  const typeLabel: Record<Transaction['type'], string> = {
-    expense: 'هزینه',
-    income: 'درآمد',
-    transfer: 'انتقال بین حساب‌ها',
-  };
-
-  const statusLabel: Record<Transaction['status'], string> = {
-    completed: 'تکمیل‌شده',
-    pending: 'معلق',
-  };
-
-  const headers = [
-    'تاریخ شمسی',
-    'تاریخ میلادی',
-    'نوع',
-    'وضعیت',
-    'مبلغ (تومان)',
-    'حساب مبدا',
-    'حساب مقصد',
-    'دسته‌بندی',
-    'شرح',
-    'مقدار',
-    'واحد',
-    'قیمت واحد (تومان)',
-    'یادداشت',
-  ];
-
-  const sorted = [...transactions]
-    .filter((tx) => tx.syncStatus !== 'pending_delete')
-    .sort((a, b) => b.date.localeCompare(a.date));
-
-  const rows = sorted.map((tx) => [
-    formatJalaliDateTime(tx.date),
-    tx.date,
-    typeLabel[tx.type],
-    statusLabel[tx.status],
-    tx.amount,
-    accountMap[tx.accountId] ?? '',
-    tx.toAccountId ? accountMap[tx.toAccountId] ?? '' : '',
-    tx.categoryId ? categoryMap[tx.categoryId] ?? '' : '',
-    tx.description,
-    tx.quantity ?? '',
-    tx.unit ?? '',
-    tx.unitPrice ?? '',
-    tx.note ?? '',
-  ]);
-
+  const categoryMap = Object.fromEntries(categories.map((category) => [category.id, category.name]));
+  const typeLabel: Record<TransactionType, string> = { expense: 'هزینه', income: 'درآمد' };
+  const headers = ['تاریخ شمسی', 'تاریخ میلادی', 'نوع', 'وضعیت', 'مبلغ (تومان)', 'حساب', 'دسته‌بندی', 'شرح'];
+  const rows = [...transactions]
+    .sort((a, b) => b.date.localeCompare(a.date))
+    .map((transaction) => [
+      formatJalaliDate(transaction.date),
+      transaction.date,
+      typeLabel[transaction.type],
+      transaction.status === 'pending' ? 'معلق' : 'تکمیل‌شده',
+      transaction.amount,
+      transaction.accountId === 'current' ? 'جاری' : 'پس‌انداز',
+      transaction.categoryId ? categoryMap[transaction.categoryId] ?? '' : '',
+      transaction.description,
+    ]);
   const csvContent =
-    '\uFEFF' +
-    [headers, ...rows].map((row) => row.map(escapeCsvCell).join(',')).join('\r\n');
-
-  const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-  triggerDownload(blob, `hesabyar-transactions-${getDateStamp()}.csv`);
+    '\uFEFF' + [headers, ...rows].map((row) => row.map(escapeCsvCell).join(',')).join('\r\n');
+  triggerDownload(
+    new Blob([csvContent], { type: 'text/csv;charset=utf-8;' }),
+    `hesabyar-transactions-${getDateStamp()}.csv`
+  );
 }

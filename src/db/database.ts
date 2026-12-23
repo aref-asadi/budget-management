@@ -1,21 +1,104 @@
 import Dexie, { type EntityTable } from 'dexie';
 import type {
-  Account,
-  AccountType,
+  AccountOpeningBalance,
   Category,
   CategoryType,
+  FixedAccountId,
   ItemHistory,
   Transaction,
   TransactionStatus,
   TransactionType,
 } from '../types/finance';
-import { generateId, normalizePersianText } from '../utils/format';
+import { generateId, normalizePersianText, toDateOnly } from '../utils/format';
+
+type LegacyAccount = {
+  id: string;
+  name?: string;
+  type?: string;
+  initialBalance?: number;
+};
+
+type LegacyTransaction = {
+  id: string;
+  type?: string;
+  status?: string;
+  amount?: number;
+  date?: string;
+  accountId?: string;
+  toAccountId?: string;
+  categoryId?: string;
+  description?: string;
+  rawSms?: string;
+  createdAt?: string;
+  updatedAt?: string;
+};
+
+function isSavingsAccount(account?: LegacyAccount): boolean {
+  return account?.type === 'savings' || /پس.?انداز|savings?/i.test(account?.name ?? '');
+}
+
+function asFixedAccountId(
+  accountId: string | undefined,
+  accountsById: Map<string, LegacyAccount>
+): FixedAccountId {
+  if (accountId === 'current' || accountId === 'savings') return accountId;
+  return isSavingsAccount(accountsById.get(accountId ?? '')) ? 'savings' : 'current';
+}
+
+function migrateLegacyTransaction(
+  legacy: LegacyTransaction,
+  accountsById: Map<string, LegacyAccount>
+): Transaction[] {
+  const date = toDateOnly(legacy.date ?? new Date().toISOString());
+  const sourceAccountId = asFixedAccountId(legacy.accountId, accountsById);
+  const description = legacy.description?.trim() || 'تراکنش بدون شرح';
+  const common = {
+    status: legacy.status === 'pending' ? 'pending' as const : 'completed' as const,
+    amount: Math.round(Number(legacy.amount) || 0),
+    date,
+    categoryId: legacy.categoryId || undefined,
+    rawSms: legacy.rawSms || undefined,
+    createdAt: legacy.createdAt || new Date().toISOString(),
+    updatedAt: legacy.updatedAt || new Date().toISOString(),
+  };
+
+  if (legacy.type === 'transfer') {
+    const destinationAccountId = asFixedAccountId(legacy.toAccountId, accountsById);
+    if (destinationAccountId === sourceAccountId) return [];
+    return [
+      {
+        id: `${legacy.id}-out`,
+        ...common,
+        type: 'expense',
+        accountId: sourceAccountId,
+        categoryId: undefined,
+        description: `${description} (انتقال به ${destinationAccountId === 'savings' ? 'پس‌انداز' : 'جاری'})`,
+      },
+      {
+        id: `${legacy.id}-in`,
+        ...common,
+        type: 'income',
+        accountId: destinationAccountId,
+        categoryId: undefined,
+        description: `${description} (انتقال از ${sourceAccountId === 'savings' ? 'پس‌انداز' : 'جاری'})`,
+      },
+    ];
+  }
+
+  return [{
+    id: legacy.id,
+    ...common,
+    type: legacy.type === 'income' ? 'income' : 'expense',
+    accountId: sourceAccountId,
+    description,
+  }];
+}
 
 export class HesabYarDB extends Dexie {
-  accounts!: EntityTable<Account, 'id'>;
   categories!: EntityTable<Category, 'id'>;
   transactions!: EntityTable<Transaction, 'id'>;
   itemHistory!: EntityTable<ItemHistory, 'id'>;
+  accountOpeningBalances!: EntityTable<AccountOpeningBalance, 'id'>;
 
   constructor() {
     super('HesabYarDB');
@@ -25,12 +108,48 @@ export class HesabYarDB extends Dexie {
       transactions: 'id, type, status, date, accountId, toAccountId, categoryId, syncStatus',
       itemHistory: 'id, &normalizedTitle, usageCount, lastUsedAt',
     });
+    this.version(2)
+      .stores({
+        accounts: null,
+        categories: 'id, type, name',
+        transactions: 'id, type, status, date, accountId, categoryId, createdAt',
+        itemHistory: 'id, &normalizedTitle, usageCount, lastUsedAt',
+        accountOpeningBalances: 'id',
+      })
+      .upgrade(async (tx) => {
+        const oldAccounts = (await tx.table('accounts').toArray()) as LegacyAccount[];
+        const accountsById = new Map(oldAccounts.map((account) => [account.id, account]));
+        const openingBalances: Record<FixedAccountId, number> = { current: 0, savings: 0 };
+        for (const account of oldAccounts) {
+          const fixedId = asFixedAccountId(account.id, accountsById);
+          openingBalances[fixedId] += Number(account.initialBalance) || 0;
+        }
+
+        const oldCategories = (await tx.table('categories').toArray()) as Array<
+          Category & { syncStatus?: string }
+        >;
+        await tx.table('categories').bulkPut(
+          oldCategories.map(({ syncStatus: _syncStatus, ...category }) => category)
+        );
+
+        const oldTransactions = (await tx.table('transactions').toArray()) as LegacyTransaction[];
+        const migratedTransactions = oldTransactions.flatMap((transaction) =>
+          migrateLegacyTransaction(transaction, accountsById)
+        );
+        await tx.table('transactions').clear();
+        if (migratedTransactions.length) {
+          await tx.table('transactions').bulkPut(migratedTransactions);
+        }
+
+        await tx.table('accountOpeningBalances').bulkPut([
+          { id: 'current', balance: openingBalances.current },
+          { id: 'savings', balance: openingBalances.savings },
+        ]);
+      });
   }
 }
 
 export const db = new HesabYarDB();
-
-export const DEFAULT_UNITS = ['عدد', 'کیلوگرم', 'گرم', 'بسته', 'لیتر', 'بطری', 'جفت', 'متر', 'ساعت'];
 
 const DEFAULT_CATEGORIES: { name: string; type: CategoryType; color: string }[] = [
   { name: 'خوراک و سوپرمارکت', type: 'expense', color: '#10b981' },
@@ -51,131 +170,32 @@ const DEFAULT_CATEGORIES: { name: string; type: CategoryType; color: string }[] 
 ];
 
 export async function seedInitialData(): Promise<void> {
+  if (await db.categories.count()) return;
   const now = new Date().toISOString();
-
-  await db.transaction('rw', [db.categories, db.accounts], async () => {
-    const categoryCount = await db.categories.count();
-    if (categoryCount === 0) {
-      await db.categories.bulkAdd(
-        DEFAULT_CATEGORIES.map((cat) => ({
-          id: generateId(),
-          name: cat.name,
-          type: cat.type,
-          color: cat.color,
-          isDefault: true,
-          createdAt: now,
-          updatedAt: now,
-          syncStatus: 'local',
-        }))
-      );
-    }
-
-    const accountCount = await db.accounts.count();
-    if (accountCount === 0) {
-      await db.accounts.add({
-        id: generateId(),
-        name: 'کیف پول نقد',
-        type: 'cash',
-        initialBalance: 0,
-        color: '#10b981',
-        isArchived: false,
-        createdAt: now,
-        updatedAt: now,
-        syncStatus: 'local',
-      });
-    }
-  });
-}
-
-export async function createAccount(input: {
-  name: string;
-  bankName?: string;
-  cardLast4?: string;
-  type: AccountType;
-  initialBalance: number;
-  color: string;
-}): Promise<Account> {
-  const now = new Date().toISOString();
-  const account: Account = {
-    id: generateId(),
-    name: input.name.trim(),
-    bankName: input.bankName?.trim() || undefined,
-    cardLast4: input.cardLast4?.trim() || undefined,
-    type: input.type,
-    initialBalance: input.initialBalance,
-    color: input.color,
-    isArchived: false,
-    createdAt: now,
-    updatedAt: now,
-    syncStatus: 'local',
-  };
-  await db.accounts.add(account);
-  return account;
-}
-
-export async function updateAccount(
-  id: string,
-  changes: Partial<
-    Pick<Account, 'name' | 'bankName' | 'cardLast4' | 'type' | 'initialBalance' | 'color' | 'isArchived'>
-  >
-): Promise<void> {
-  await db.accounts.update(id, {
-    ...changes,
-    updatedAt: new Date().toISOString(),
-    syncStatus: 'local',
-  });
-}
-
-export async function deleteOrArchiveAccount(id: string): Promise<'deleted' | 'archived'> {
-  const linkedCount = await db.transactions
-    .where('accountId')
-    .equals(id)
-    .or('toAccountId')
-    .equals(id)
-    .filter((tx) => tx.syncStatus !== 'pending_delete')
-    .count();
-
-  if (linkedCount > 0) {
-    await updateAccount(id, { isArchived: true });
-    return 'archived';
-  }
-
-  const existing = await db.accounts.get(id);
-  if (existing?.syncStatus === 'synced') {
-    await db.accounts.update(id, {
-      syncStatus: 'pending_delete',
-      updatedAt: new Date().toISOString(),
-    });
-  } else {
-    await db.accounts.delete(id);
-  }
-  return 'deleted';
+  await db.categories.bulkAdd(
+    DEFAULT_CATEGORIES.map((category) => ({
+      ...category,
+      id: generateId(),
+      isDefault: true,
+      createdAt: now,
+      updatedAt: now,
+    }))
+  );
 }
 
 export function computeAccountBalances(
-  accounts: Account[],
+  openingBalances: AccountOpeningBalance[],
   transactions: Transaction[]
-): Record<string, number> {
-  const balances: Record<string, number> = {};
-  for (const acc of accounts) {
-    if (acc.syncStatus === 'pending_delete') continue;
-    balances[acc.id] = acc.initialBalance;
+): Record<FixedAccountId, number> {
+  const balances: Record<FixedAccountId, number> = { current: 0, savings: 0 };
+  for (const openingBalance of openingBalances) {
+    balances[openingBalance.id] = openingBalance.balance;
   }
-
-  for (const tx of transactions) {
-    if (tx.syncStatus === 'pending_delete') continue;
-    if (tx.type === 'income') {
-      if (tx.accountId in balances) balances[tx.accountId] += tx.amount;
-    } else if (tx.type === 'expense') {
-      if (tx.accountId in balances) balances[tx.accountId] -= tx.amount;
-    } else if (tx.type === 'transfer') {
-      if (tx.accountId in balances) balances[tx.accountId] -= tx.amount;
-      if (tx.toAccountId && tx.toAccountId in balances) {
-        balances[tx.toAccountId] += tx.amount;
-      }
-    }
+  for (const transaction of transactions) {
+    if (transaction.status !== 'completed') continue;
+    const multiplier = transaction.type === 'income' ? 1 : -1;
+    balances[transaction.accountId] += transaction.amount * multiplier;
   }
-
   return balances;
 }
 
@@ -195,7 +215,6 @@ export async function createCategory(input: {
     isDefault: false,
     createdAt: now,
     updatedAt: now,
-    syncStatus: 'local',
   };
   await db.categories.add(category);
   return category;
@@ -205,99 +224,53 @@ export async function updateCategory(
   id: string,
   changes: Partial<Pick<Category, 'name' | 'color' | 'monthlyBudget'>>
 ): Promise<void> {
-  await db.categories.update(id, {
-    ...changes,
-    updatedAt: new Date().toISOString(),
-    syncStatus: 'local',
-  });
+  await db.categories.update(id, { ...changes, updatedAt: new Date().toISOString() });
 }
 
 export async function deleteCategory(id: string): Promise<void> {
-  const existing = await db.categories.get(id);
-  if (existing?.syncStatus === 'synced') {
-    await db.categories.update(id, {
-      syncStatus: 'pending_delete',
-      updatedAt: new Date().toISOString(),
-    });
-  } else {
-    await db.categories.delete(id);
-  }
+  await db.categories.delete(id);
 }
 
 export async function upsertItemHistory(input: {
   title: string;
   categoryId?: string;
-  unit?: string;
-  quantity?: number;
   amount?: number;
 }): Promise<void> {
-  const cleanTitle = input.title.trim();
-  if (!cleanTitle) return;
-
-  const normalized = normalizePersianText(cleanTitle);
+  const title = input.title.trim();
+  if (!title) return;
+  const normalizedTitle = normalizePersianText(title);
+  const existing = await db.itemHistory.where('normalizedTitle').equals(normalizedTitle).first();
   const now = new Date().toISOString();
-  const unitPrice =
-    input.amount && input.quantity && input.quantity > 0
-      ? Math.round(input.amount / input.quantity)
-      : undefined;
-
-  const existing = await db.itemHistory.where('normalizedTitle').equals(normalized).first();
 
   if (existing) {
     await db.itemHistory.update(existing.id, {
-      title: cleanTitle,
+      title,
       lastCategoryId: input.categoryId ?? existing.lastCategoryId,
-      lastUnit: input.unit?.trim() || existing.lastUnit,
-      lastQuantity: input.quantity ?? existing.lastQuantity,
       lastAmount: input.amount ?? existing.lastAmount,
-      lastUnitPrice: unitPrice ?? existing.lastUnitPrice,
       usageCount: existing.usageCount + 1,
       lastUsedAt: now,
     });
-  } else {
-    await db.itemHistory.add({
-      id: generateId(),
-      title: cleanTitle,
-      normalizedTitle: normalized,
-      lastCategoryId: input.categoryId,
-      lastUnit: input.unit?.trim() || undefined,
-      lastQuantity: input.quantity,
-      lastAmount: input.amount,
-      lastUnitPrice: unitPrice,
-      usageCount: 1,
-      lastUsedAt: now,
-    });
+    return;
   }
+
+  await db.itemHistory.add({
+    id: generateId(),
+    title,
+    normalizedTitle,
+    lastCategoryId: input.categoryId,
+    lastAmount: input.amount,
+    usageCount: 1,
+    lastUsedAt: now,
+  });
 }
 
 export async function searchItemHistory(query: string, limit = 6): Promise<ItemHistory[]> {
   const normalized = normalizePersianText(query);
   const all = await db.itemHistory.orderBy('usageCount').reverse().toArray();
-  if (!normalized) {
-    return all.slice(0, limit);
-  }
-  return all.filter((item) => item.normalizedTitle.includes(normalized)).slice(0, limit);
-}
-
-export async function getSuggestedUnits(): Promise<string[]> {
-  const items = await db.itemHistory.orderBy('usageCount').reverse().toArray();
-  const seen = new Set<string>();
-  const result: string[] = [];
-
-  for (const item of items) {
-    const unit = item.lastUnit?.trim();
-    if (unit && !seen.has(unit)) {
-      seen.add(unit);
-      result.push(unit);
-    }
-  }
-  for (const def of DEFAULT_UNITS) {
-    if (!seen.has(def)) {
-      seen.add(def);
-      result.push(def);
-    }
-  }
-  return result;
+  return (normalized ? all.filter((item) => item.normalizedTitle.includes(normalized)) : all).slice(
+    0,
+    limit
+  );
 }
 
 export async function findDuplicateSmsTransaction(input: {
@@ -306,33 +279,25 @@ export async function findDuplicateSmsTransaction(input: {
   type?: TransactionType;
   dateIso?: string;
 }): Promise<Transaction | null> {
+  const existing = await db.transactions.toArray();
   const normalizedSms = input.rawSms ? normalizePersianText(input.rawSms) : '';
-  const targetTime = input.dateIso ? new Date(input.dateIso).getTime() : null;
-
-  const existing = await db.transactions
-    .filter((tx) => tx.syncStatus !== 'pending_delete')
-    .toArray();
-
-  // ۱. تطابق دقیق متن پیامک خام
   if (normalizedSms) {
     const exactMatch = existing.find(
-      (tx) => tx.rawSms && normalizePersianText(tx.rawSms) === normalizedSms
+      (transaction) => transaction.rawSms && normalizePersianText(transaction.rawSms) === normalizedSms
     );
     if (exactMatch) return exactMatch;
   }
 
-  // ۲. تطابق مبلغ + نوع + زمان نزدیک (تا ۳ دقیقه اختلاف)
-  if (input.amountToman && input.amountToman > 0 && targetTime && Number.isFinite(targetTime)) {
-    const nearMatch = existing.find((tx) => {
-      if (tx.amount !== input.amountToman) return false;
-      if (input.type && tx.type !== input.type) return false;
-      const txTime = new Date(tx.date).getTime();
-      return Number.isFinite(txTime) && Math.abs(txTime - targetTime) <= 3 * 60 * 1000;
-    });
-    if (nearMatch) return nearMatch;
-  }
-
-  return null;
+  if (!input.amountToman || input.amountToman <= 0 || !input.dateIso) return null;
+  const date = toDateOnly(input.dateIso);
+  return (
+    existing.find(
+      (transaction) =>
+        transaction.amount === input.amountToman &&
+        (!input.type || transaction.type === input.type) &&
+        transaction.date === date
+    ) ?? null
+  );
 }
 
 export async function createTransaction(input: {
@@ -340,53 +305,34 @@ export async function createTransaction(input: {
   status: TransactionStatus;
   amount: number;
   date: string;
-  accountId: string;
-  toAccountId?: string;
+  accountId: FixedAccountId;
   categoryId?: string;
   description: string;
-  quantity?: number;
-  unit?: string;
   rawSms?: string;
-  note?: string;
 }): Promise<Transaction> {
   const now = new Date().toISOString();
-  const quantity = input.quantity && input.quantity > 0 ? input.quantity : undefined;
-  const unitPrice = quantity ? Math.round(input.amount / quantity) : undefined;
-  const cleanDescription = input.description.trim();
-
-  const tx: Transaction = {
+  const transaction: Transaction = {
     id: generateId(),
     type: input.type,
     status: input.status,
     amount: Math.round(input.amount),
-    date: input.date || now,
+    date: toDateOnly(input.date),
     accountId: input.accountId,
-    toAccountId: input.type === 'transfer' ? input.toAccountId : undefined,
-    categoryId: input.type === 'transfer' ? undefined : input.categoryId || undefined,
-    description: cleanDescription,
-    quantity,
-    unit: input.unit?.trim() || undefined,
-    unitPrice,
+    categoryId: input.categoryId || undefined,
+    description: input.description.trim(),
     rawSms: input.rawSms?.trim() || undefined,
-    note: input.note?.trim() || undefined,
     createdAt: now,
     updatedAt: now,
-    syncStatus: 'local',
   };
-
-  await db.transactions.add(tx);
-
-  if (tx.status === 'completed' && tx.type !== 'transfer' && cleanDescription) {
+  await db.transactions.add(transaction);
+  if (transaction.status === 'completed') {
     await upsertItemHistory({
-      title: cleanDescription,
-      categoryId: tx.categoryId,
-      unit: tx.unit,
-      quantity: tx.quantity,
-      amount: tx.amount,
+      title: transaction.description,
+      categoryId: transaction.categoryId,
+      amount: transaction.amount,
     });
   }
-
-  return tx;
+  return transaction;
 }
 
 export async function updateTransaction(
@@ -394,66 +340,29 @@ export async function updateTransaction(
   changes: Partial<
     Pick<
       Transaction,
-      | 'type'
-      | 'status'
-      | 'amount'
-      | 'date'
-      | 'accountId'
-      | 'toAccountId'
-      | 'categoryId'
-      | 'description'
-      | 'quantity'
-      | 'unit'
-      | 'note'
+      'type' | 'status' | 'amount' | 'date' | 'accountId' | 'categoryId' | 'description'
     >
   >
 ): Promise<void> {
   const existing = await db.transactions.get(id);
   if (!existing) return;
-
-  const nextAmount = changes.amount ?? existing.amount;
-  const nextQuantity =
-    changes.quantity !== undefined
-      ? changes.quantity > 0
-        ? changes.quantity
-        : undefined
-      : existing.quantity;
-  const unitPrice = nextQuantity ? Math.round(nextAmount / nextQuantity) : undefined;
-  const nextDescription = (changes.description ?? existing.description).trim();
-  const nextStatus = changes.status ?? existing.status;
-  const nextType = changes.type ?? existing.type;
-  const nextCategoryId = changes.categoryId !== undefined ? changes.categoryId : existing.categoryId;
-  const nextUnit = changes.unit !== undefined ? changes.unit.trim() || undefined : existing.unit;
-
-  await db.transactions.update(id, {
-    ...changes,
-    description: nextDescription,
-    quantity: nextQuantity,
-    unit: nextUnit,
-    unitPrice,
+  const { date, description, ...otherChanges } = changes;
+  const updated = {
+    ...otherChanges,
+    ...(date === undefined ? {} : { date: toDateOnly(date) }),
+    ...(description === undefined ? {} : { description: description.trim() }),
     updatedAt: new Date().toISOString(),
-    syncStatus: 'local',
-  });
-
-  if (nextStatus === 'completed' && nextType !== 'transfer' && nextDescription) {
+  };
+  await db.transactions.update(id, updated);
+  if ((changes.status ?? existing.status) === 'completed') {
     await upsertItemHistory({
-      title: nextDescription,
-      categoryId: nextCategoryId,
-      unit: nextUnit,
-      quantity: nextQuantity,
-      amount: nextAmount,
+      title: updated.description ?? existing.description,
+      categoryId: changes.categoryId ?? existing.categoryId,
+      amount: changes.amount ?? existing.amount,
     });
   }
 }
 
 export async function deleteTransaction(id: string): Promise<void> {
-  const existing = await db.transactions.get(id);
-  if (existing?.syncStatus === 'synced') {
-    await db.transactions.update(id, {
-      syncStatus: 'pending_delete',
-      updatedAt: new Date().toISOString(),
-    });
-  } else {
-    await db.transactions.delete(id);
-  }
+  await db.transactions.delete(id);
 }

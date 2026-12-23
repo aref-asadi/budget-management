@@ -1,4 +1,4 @@
-import type { Account, TransactionType } from '../types/finance';
+import type { FixedAccountId, TransactionType } from '../types/finance';
 import { rialToToman, toEnglishDigits } from './format';
 import { getJalaliMonthLength, gregorianToJalali, jalaliToGregorian } from './jalali';
 
@@ -8,7 +8,7 @@ export interface ParsedSmsResult {
   rawAmount: number | null;
   detectedCurrency: 'rial' | 'toman';
   cardLast4?: string;
-  matchedAccountId?: string;
+  matchedAccountId?: FixedAccountId;
   bankName?: string;
   dateIso?: string;
   hasExtractedDate?: boolean;
@@ -121,7 +121,10 @@ function extractDateFromSms(
   return null;
 }
 
-export function parseBankSms(rawText: string, accounts: Account[]): ParsedSmsResult {
+export function parseBankSms(
+  rawText: string,
+  defaultAccountId: FixedAccountId = 'current'
+): ParsedSmsResult {
   const normalized = toEnglishDigits(rawText)
     .replace(/ي/g, 'ی')
     .replace(/ك/g, 'ک')
@@ -220,40 +223,16 @@ export function parseBankSms(rawText: string, accounts: Account[]): ParsedSmsRes
     }
   }
 
-  // تطبیق خودکار با حساب‌های تعریف‌شده کاربر
-  let matchedAccountId: string | undefined;
-  const activeAccounts = accounts.filter((a) => !a.isArchived);
-  if (cardLast4) {
-    const byCard = activeAccounts.find((a) => a.cardLast4 === cardLast4);
-    if (byCard) matchedAccountId = byCard.id;
-  }
-  if (!matchedAccountId && bankName) {
-    const shortBank = bankName.replace('بانک ', '');
-    const byBank = activeAccounts.find(
-      (a) => a.bankName?.includes(shortBank) || a.name.includes(shortBank)
-    );
-    if (byBank) matchedAccountId = byBank.id;
-  }
+  const matchedAccountId = defaultAccountId;
 
-  // 6. استخراج تاریخ (شمسی یا میلادی) و ساعت از پیامک
+  // 6. استخراج تاریخ (شمسی یا میلادی)؛ ساعت پیامک در مدل ذخیره نمی‌شود.
   const extractedDate = extractDateFromSms(normalized);
-  const timeMatch = normalized.match(/\b([01]?\d|2[0-3]):([0-5]\d)(?::([0-5]\d))?\b/);
 
   let dateIso: string | undefined;
-  if (extractedDate || timeMatch) {
-    const now = new Date();
-    const gy = extractedDate ? extractedDate.gy : now.getFullYear();
-    const gm = extractedDate ? extractedDate.gm : now.getMonth() + 1;
-    const gd = extractedDate ? extractedDate.gd : now.getDate();
-
-    const hours = timeMatch ? Number(timeMatch[1]) : extractedDate ? 12 : now.getHours();
-    const minutes = timeMatch ? Number(timeMatch[2]) : extractedDate ? 0 : now.getMinutes();
-    const seconds = timeMatch ? Number(timeMatch[3] || 0) : 0;
-
-    const combined = new Date(gy, gm - 1, gd, hours, minutes, seconds, 0);
-    if (!Number.isNaN(combined.getTime())) {
-      dateIso = combined.toISOString();
-    }
+  if (extractedDate) {
+    dateIso = `${extractedDate.gy}-${String(extractedDate.gm).padStart(2, '0')}-${String(
+      extractedDate.gd
+    ).padStart(2, '0')}`;
   }
 
   const confidence: 'high' | 'medium' | 'low' =
