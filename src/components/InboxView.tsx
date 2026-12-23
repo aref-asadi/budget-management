@@ -3,15 +3,21 @@ import { Check, Clock, Inbox as InboxIcon, Trash2 } from 'lucide-react';
 import { deleteTransaction, searchItemHistory, updateTransaction } from '../db/database';
 import type { Category, ItemHistory, Transaction } from '../types/finance';
 import { FIXED_ACCOUNTS } from '../types/finance';
-import { formatJalaliDate, formatToman, toPersianDigits } from '../utils/format';
+import { formatJalaliDate, formatMoney, toPersianDigits, type CurrencyMode } from '../utils/format';
 
 interface InboxViewProps {
   transactions: Transaction[];
   categories: Category[];
   privacyMode: boolean;
+  currency: CurrencyMode;
 }
 
-export default function InboxView({ transactions, categories, privacyMode }: InboxViewProps) {
+export default function InboxView({
+  transactions,
+  categories,
+  privacyMode,
+  currency,
+}: InboxViewProps) {
   const pendingTransactions = useMemo(
     () =>
       transactions
@@ -53,66 +59,66 @@ export default function InboxView({ transactions, categories, privacyMode }: Inb
 
   if (!pendingTransactions.length) {
     return (
-      <section className="space-y-3 rounded-2xl border border-slate-200 bg-white p-10 text-center shadow-xs">
-        <InboxIcon className="mx-auto h-10 w-10 text-emerald-700" />
-        <h3 className="text-lg font-bold text-slate-900">صندوق معلق‌ها خالی است</h3>
-        <p className="text-base text-slate-600">تراکنش‌های پیامکیِ نیازمند بررسی در اینجا دیده می‌شوند.</p>
+      <section className="space-y-2.5 rounded-2xl border border-slate-200 bg-white p-8 text-center shadow-xs">
+        <InboxIcon className="mx-auto h-9 w-9 text-emerald-700" />
+        <h3 className="text-base font-bold text-slate-900">صندوق معلق‌ها خالی است</h3>
+        <p className="text-sm text-slate-600">تراکنش‌های پیامکیِ نیازمند بررسی در اینجا دیده می‌شوند.</p>
       </section>
     );
   }
 
   return (
-    <section className="space-y-4">
-      <h3 className="text-lg font-bold text-slate-900">
+    <section className="space-y-3">
+      <h3 className="text-base font-bold text-slate-900">
         تراکنش‌های در انتظار بررسی ({toPersianDigits(pendingTransactions.length)})
       </h3>
       {pendingTransactions.map((transaction) => {
         const categoriesForType = categories.filter((category) => category.type === transaction.type);
         const editing = activeId === transaction.id;
         return (
-          <article key={transaction.id} className="space-y-3 rounded-2xl border border-amber-200 bg-white p-4">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <p className={`text-lg font-bold ${transaction.type === 'income' ? 'text-emerald-700' : 'text-rose-700'} ${privacyMode ? 'blur-md' : ''}`}>
-                  {transaction.type === 'income' ? '+' : '−'} {formatToman(transaction.amount)}
+          <article key={transaction.id} className="space-y-2.5 rounded-2xl border border-amber-200 bg-white p-3.5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <p className={`text-sm font-bold ${transaction.type === 'income' ? 'text-emerald-700' : 'text-rose-700'} ${privacyMode ? 'blur-sm' : ''}`}>
+                  {transaction.type === 'income' ? '+' : '−'} {formatMoney(transaction.amount, currency)}
                 </p>
-                <p className="text-sm text-slate-700">
+                <p className="text-xs text-slate-600 truncate mt-0.5">
                   {transaction.description} · {FIXED_ACCOUNTS[transaction.accountId].label} ·{' '}
                   {formatJalaliDate(transaction.date)}
                 </p>
               </div>
-              <div className="flex flex-wrap gap-2">
+              <div className="flex items-center gap-1.5 shrink-0">
                 <button
                   type="button"
                   onClick={() => (editing ? setActiveId(null) : openEditor(transaction))}
-                  className="min-h-11 rounded-xl bg-emerald-700 px-4 text-sm font-bold text-white cursor-pointer"
+                  className="rounded-lg bg-emerald-700 px-3 py-1.5 text-xs font-bold text-white cursor-pointer"
                 >
                   {editing ? 'بستن' : 'تکمیل'}
                 </button>
                 <button
                   type="button"
                   onClick={() => setConfirmDeleteId(confirmDeleteId === transaction.id ? null : transaction.id)}
-                  className="min-h-11 inline-flex items-center gap-2 rounded-xl border border-rose-300 px-4 text-sm font-medium text-rose-800 cursor-pointer"
+                  className="inline-flex items-center gap-1 rounded-lg border border-rose-300 px-2.5 py-1.5 text-xs font-medium text-rose-700 cursor-pointer"
                 >
-                  <Trash2 className="h-4 w-4" /> حذف
+                  <Trash2 className="h-3.5 w-3.5" /> حذف
                 </button>
               </div>
             </div>
             {transaction.rawSms && (
-              <p className="whitespace-pre-line rounded-xl bg-slate-50 p-3 text-sm text-slate-700">{transaction.rawSms}</p>
+              <p className="whitespace-pre-line rounded-xl bg-slate-50 p-2.5 text-xs text-slate-600">{transaction.rawSms}</p>
             )}
             {confirmDeleteId === transaction.id && (
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-200 bg-rose-50 p-3 text-sm text-rose-900">
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-900">
                 <span>این تراکنش حذف شود؟</span>
-                <div className="flex gap-2">
-                  <button type="button" onClick={() => setConfirmDeleteId(null)} className="min-h-11 rounded-lg border bg-white px-3 cursor-pointer">انصراف</button>
+                <div className="flex gap-1.5">
+                  <button type="button" onClick={() => setConfirmDeleteId(null)} className="rounded-lg border bg-white px-2.5 py-1 cursor-pointer">انصراف</button>
                   <button
                     type="button"
                     onClick={async () => {
                       await deleteTransaction(transaction.id);
                       setConfirmDeleteId(null);
                     }}
-                    className="min-h-11 rounded-lg bg-rose-700 px-3 font-bold text-white cursor-pointer"
+                    className="rounded-lg bg-rose-700 px-2.5 py-1 font-bold text-white cursor-pointer"
                   >
                     بله، حذف شود
                   </button>
@@ -120,9 +126,22 @@ export default function InboxView({ transactions, categories, privacyMode }: Inb
               </div>
             )}
             {editing && (
-              <div className="grid gap-3 border-t border-slate-100 pt-3 sm:grid-cols-2">
+              <div className="grid gap-2.5 border-t border-slate-100 pt-2.5 sm:grid-cols-2">
+                <label className="text-xs font-medium text-slate-700">
+                  دسته‌بندی
+                  <select
+                    value={categoryId}
+                    onChange={(event) => setCategoryId(event.target.value)}
+                    className="mt-1 h-10 w-full rounded-xl border border-slate-300 bg-white px-3 text-sm"
+                  >
+                    <option value="">انتخاب دسته‌بندی</option>
+                    {categoriesForType.map((category) => (
+                      <option key={category.id} value={category.id}>{category.name}</option>
+                    ))}
+                  </select>
+                </label>
                 <div className="relative">
-                  <label className="mb-1 block text-sm font-medium text-slate-800">شرح کوتاه</label>
+                  <label className="mb-1 block text-xs font-medium text-slate-700">شرح کوتاه</label>
                   <input
                     value={description}
                     onFocus={() => setShowSuggestions(true)}
@@ -131,7 +150,7 @@ export default function InboxView({ transactions, categories, privacyMode }: Inb
                       setDescription(event.target.value);
                       setShowSuggestions(true);
                     }}
-                    className="min-h-11 w-full rounded-xl border border-slate-300 px-3 text-base"
+                    className="h-10 w-full rounded-xl border border-slate-300 px-3 text-sm"
                     placeholder="شرح تراکنش"
                   />
                   {showSuggestions && suggestions.length > 0 && (
@@ -144,7 +163,7 @@ export default function InboxView({ transactions, categories, privacyMode }: Inb
                             setDescription(item.title);
                             if (item.lastCategoryId) setCategoryId(item.lastCategoryId);
                           }}
-                          className="min-h-11 w-full px-3 text-right text-sm hover:bg-emerald-50 cursor-pointer"
+                          className="w-full px-3 py-2 text-right text-xs hover:bg-emerald-50 cursor-pointer"
                         >
                           {item.title}
                         </button>
@@ -152,29 +171,20 @@ export default function InboxView({ transactions, categories, privacyMode }: Inb
                     </div>
                   )}
                 </div>
-                <label className="text-sm font-medium text-slate-800">
-                  دسته‌بندی
-                  <select
-                    value={categoryId}
-                    onChange={(event) => setCategoryId(event.target.value)}
-                    className="mt-1 min-h-11 w-full rounded-xl border border-slate-300 bg-white px-3 text-base"
-                  >
-                    <option value="">انتخاب دسته‌بندی</option>
-                    {categoriesForType.map((category) => (
-                      <option key={category.id} value={category.id}>{category.name}</option>
-                    ))}
-                  </select>
-                </label>
                 <button
                   type="button"
                   onClick={() => completeTransaction(transaction)}
-                  className="min-h-11 inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-700 px-4 text-sm font-bold text-white cursor-pointer sm:col-span-2"
+                  className="h-10 inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-700 px-4 text-xs font-bold text-white cursor-pointer sm:col-span-2"
                 >
-                  <Check className="h-5 w-5" /> تأیید و تکمیل تراکنش
+                  <Check className="h-4 w-4" /> تأیید و تکمیل تراکنش
                 </button>
               </div>
             )}
-            {!editing && <span className="inline-flex items-center gap-1 text-sm text-amber-800"><Clock className="h-4 w-4" /> در انتظار بررسی</span>}
+            {!editing && (
+              <span className="inline-flex items-center gap-1 text-xs text-amber-800">
+                <Clock className="h-3.5 w-3.5" /> در انتظار بررسی
+              </span>
+            )}
           </article>
         );
       })}

@@ -11,6 +11,8 @@ import type {
 } from '../types/finance';
 import { generateId, normalizePersianText, toDateOnly } from '../utils/format';
 
+export const DEFAULT_UNITS = ['عدد', 'کیلوگرم', 'گرم', 'بسته', 'لیتر', 'بطری', 'جفت', 'متر', 'ساعت'];
+
 type LegacyAccount = {
   id: string;
   name?: string;
@@ -28,6 +30,9 @@ type LegacyTransaction = {
   toAccountId?: string;
   categoryId?: string;
   description?: string;
+  quantity?: number;
+  unit?: string;
+  unitPrice?: number;
   rawSms?: string;
   createdAt?: string;
   updatedAt?: string;
@@ -52,11 +57,24 @@ function migrateLegacyTransaction(
   const date = toDateOnly(legacy.date ?? new Date().toISOString());
   const sourceAccountId = asFixedAccountId(legacy.accountId, accountsById);
   const description = legacy.description?.trim() || 'تراکنش بدون شرح';
+  const amount = Math.round(Number(legacy.amount) || 0);
+  const quantity = legacy.quantity && legacy.quantity > 0 ? Number(legacy.quantity) : undefined;
+  const unit = legacy.unit?.trim() || undefined;
+  const unitPrice =
+    legacy.unitPrice && legacy.unitPrice > 0
+      ? Math.round(Number(legacy.unitPrice))
+      : quantity
+        ? Math.round(amount / quantity)
+        : undefined;
+
   const common = {
-    status: legacy.status === 'pending' ? 'pending' as const : 'completed' as const,
-    amount: Math.round(Number(legacy.amount) || 0),
+    status: legacy.status === 'pending' ? ('pending' as const) : ('completed' as const),
+    amount,
     date,
     categoryId: legacy.categoryId || undefined,
+    quantity,
+    unit,
+    unitPrice,
     rawSms: legacy.rawSms || undefined,
     createdAt: legacy.createdAt || new Date().toISOString(),
     updatedAt: legacy.updatedAt || new Date().toISOString(),
@@ -72,6 +90,9 @@ function migrateLegacyTransaction(
         type: 'expense',
         accountId: sourceAccountId,
         categoryId: undefined,
+        quantity: undefined,
+        unit: undefined,
+        unitPrice: undefined,
         description: `${description} (انتقال به ${destinationAccountId === 'savings' ? 'پس‌انداز' : 'جاری'})`,
       },
       {
@@ -80,18 +101,23 @@ function migrateLegacyTransaction(
         type: 'income',
         accountId: destinationAccountId,
         categoryId: undefined,
+        quantity: undefined,
+        unit: undefined,
+        unitPrice: undefined,
         description: `${description} (انتقال از ${sourceAccountId === 'savings' ? 'پس‌انداز' : 'جاری'})`,
       },
     ];
   }
 
-  return [{
-    id: legacy.id,
-    ...common,
-    type: legacy.type === 'income' ? 'income' : 'expense',
-    accountId: sourceAccountId,
-    description,
-  }];
+  return [
+    {
+      id: legacy.id,
+      ...common,
+      type: legacy.type === 'income' ? 'income' : 'expense',
+      accountId: sourceAccountId,
+      description,
+    },
+  ];
 }
 
 export class HesabYarDB extends Dexie {
@@ -128,9 +154,9 @@ export class HesabYarDB extends Dexie {
         const oldCategories = (await tx.table('categories').toArray()) as Array<
           Category & { syncStatus?: string }
         >;
-        await tx.table('categories').bulkPut(
-          oldCategories.map(({ syncStatus: _syncStatus, ...category }) => category)
-        );
+        await tx
+          .table('categories')
+          .bulkPut(oldCategories.map(({ syncStatus: _syncStatus, ...category }) => category));
 
         const oldTransactions = (await tx.table('transactions').toArray()) as LegacyTransaction[];
         const migratedTransactions = oldTransactions.flatMap((transaction) =>
@@ -234,6 +260,8 @@ export async function deleteCategory(id: string): Promise<void> {
 export async function upsertItemHistory(input: {
   title: string;
   categoryId?: string;
+  unit?: string;
+  quantity?: number;
   amount?: number;
 }): Promise<void> {
   const title = input.title.trim();
@@ -241,12 +269,19 @@ export async function upsertItemHistory(input: {
   const normalizedTitle = normalizePersianText(title);
   const existing = await db.itemHistory.where('normalizedTitle').equals(normalizedTitle).first();
   const now = new Date().toISOString();
+  const unitPrice =
+    input.amount && input.quantity && input.quantity > 0
+      ? Math.round(input.amount / input.quantity)
+      : undefined;
 
   if (existing) {
     await db.itemHistory.update(existing.id, {
       title,
       lastCategoryId: input.categoryId ?? existing.lastCategoryId,
+      lastUnit: input.unit?.trim() || existing.lastUnit,
+      lastQuantity: input.quantity ?? existing.lastQuantity,
       lastAmount: input.amount ?? existing.lastAmount,
+      lastUnitPrice: unitPrice ?? existing.lastUnitPrice,
       usageCount: existing.usageCount + 1,
       lastUsedAt: now,
     });
@@ -258,7 +293,10 @@ export async function upsertItemHistory(input: {
     title,
     normalizedTitle,
     lastCategoryId: input.categoryId,
+    lastUnit: input.unit?.trim() || undefined,
+    lastQuantity: input.quantity,
     lastAmount: input.amount,
+    lastUnitPrice: unitPrice,
     usageCount: 1,
     lastUsedAt: now,
   });
@@ -271,6 +309,27 @@ export async function searchItemHistory(query: string, limit = 6): Promise<ItemH
     0,
     limit
   );
+}
+
+export async function getSuggestedUnits(): Promise<string[]> {
+  const items = await db.itemHistory.orderBy('usageCount').reverse().toArray();
+  const seen = new Set<string>();
+  const result: string[] = [];
+
+  for (const item of items) {
+    const unit = item.lastUnit?.trim();
+    if (unit && !seen.has(unit)) {
+      seen.add(unit);
+      result.push(unit);
+    }
+  }
+  for (const def of DEFAULT_UNITS) {
+    if (!seen.has(def)) {
+      seen.add(def);
+      result.push(def);
+    }
+  }
+  return result;
 }
 
 export async function findDuplicateSmsTransaction(input: {
@@ -308,18 +367,28 @@ export async function createTransaction(input: {
   accountId: FixedAccountId;
   categoryId?: string;
   description: string;
+  quantity?: number;
+  unit?: string;
   rawSms?: string;
 }): Promise<Transaction> {
   const now = new Date().toISOString();
+  const amount = Math.round(input.amount);
+  const quantity = input.quantity && input.quantity > 0 ? input.quantity : undefined;
+  const unit = input.unit?.trim() || undefined;
+  const unitPrice = quantity ? Math.round(amount / quantity) : undefined;
+
   const transaction: Transaction = {
     id: generateId(),
     type: input.type,
     status: input.status,
-    amount: Math.round(input.amount),
+    amount,
     date: toDateOnly(input.date),
     accountId: input.accountId,
     categoryId: input.categoryId || undefined,
     description: input.description.trim(),
+    quantity,
+    unit,
+    unitPrice,
     rawSms: input.rawSms?.trim() || undefined,
     createdAt: now,
     updatedAt: now,
@@ -329,6 +398,8 @@ export async function createTransaction(input: {
     await upsertItemHistory({
       title: transaction.description,
       categoryId: transaction.categoryId,
+      unit: transaction.unit,
+      quantity: transaction.quantity,
       amount: transaction.amount,
     });
   }
@@ -340,25 +411,44 @@ export async function updateTransaction(
   changes: Partial<
     Pick<
       Transaction,
-      'type' | 'status' | 'amount' | 'date' | 'accountId' | 'categoryId' | 'description'
+      'type' | 'status' | 'amount' | 'date' | 'accountId' | 'categoryId' | 'description' | 'quantity' | 'unit'
     >
   >
 ): Promise<void> {
   const existing = await db.transactions.get(id);
   if (!existing) return;
-  const { date, description, ...otherChanges } = changes;
-  const updated = {
+
+  const nextAmount = changes.amount !== undefined ? Math.round(changes.amount) : existing.amount;
+  const hasQuantityChange = 'quantity' in changes;
+  const nextQuantity = hasQuantityChange
+    ? changes.quantity && changes.quantity > 0
+      ? changes.quantity
+      : undefined
+    : existing.quantity;
+  const hasUnitChange = 'unit' in changes;
+  const nextUnit = hasUnitChange ? changes.unit?.trim() || undefined : existing.unit;
+  const nextUnitPrice = nextQuantity ? Math.round(nextAmount / nextQuantity) : undefined;
+
+  const { date, description, quantity: _q, unit: _u, ...otherChanges } = changes;
+  const updated: Partial<Transaction> = {
     ...otherChanges,
     ...(date === undefined ? {} : { date: toDateOnly(date) }),
     ...(description === undefined ? {} : { description: description.trim() }),
+    ...(changes.amount !== undefined ? { amount: nextAmount } : {}),
+    ...(hasQuantityChange ? { quantity: nextQuantity } : {}),
+    ...(hasUnitChange ? { unit: nextUnit } : {}),
+    ...(hasQuantityChange || changes.amount !== undefined ? { unitPrice: nextUnitPrice } : {}),
     updatedAt: new Date().toISOString(),
   };
+
   await db.transactions.update(id, updated);
   if ((changes.status ?? existing.status) === 'completed') {
     await upsertItemHistory({
       title: updated.description ?? existing.description,
-      categoryId: changes.categoryId ?? existing.categoryId,
-      amount: changes.amount ?? existing.amount,
+      categoryId: 'categoryId' in changes ? changes.categoryId : existing.categoryId,
+      unit: nextUnit,
+      quantity: nextQuantity,
+      amount: nextAmount,
     });
   }
 }

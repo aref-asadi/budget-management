@@ -15,7 +15,7 @@ export interface Category {
   name: string;
   type: CategoryType;
   color: string;
-  monthlyBudget?: number;
+  monthlyBudget?: number; // ذخیره داخلی بر حسب تومان
   isDefault: boolean;
   createdAt: string;
   updatedAt: string;
@@ -28,11 +28,14 @@ export interface Transaction {
   id: string;
   type: TransactionType;
   status: TransactionStatus;
-  amount: number;
-  date: string;
+  amount: number; // ذخیره داخلی بر حسب تومان
+  date: string; // فرمت YYYY-MM-DD
   accountId: FixedAccountId;
   categoryId?: string;
   description: string;
+  quantity?: number;
+  unit?: string;
+  unitPrice?: number; // ذخیره داخلی بر حسب تومان
   rawSms?: string;
   createdAt: string;
   updatedAt: string;
@@ -43,12 +46,15 @@ export interface ItemHistory {
   title: string;
   normalizedTitle: string;
   lastCategoryId?: string;
+  lastUnit?: string;
+  lastQuantity?: number;
   lastAmount?: number;
+  lastUnitPrice?: number;
   usageCount: number;
   lastUsedAt: string;
 }
 
 export interface AccountOpeningBalance {
   id: FixedAccountId;
-  balance: number;
+  balance: number; // ذخیره داخلی بر حسب تومان
 }

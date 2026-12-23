@@ -8,7 +8,13 @@ import type {
   TransactionStatus,
   TransactionType,
 } from '../types/finance';
-import { formatJalaliDate, toDateOnly } from './format';
+import {
+  formatJalaliDate,
+  getCurrencyLabel,
+  toDateOnly,
+  toDisplayAmount,
+  type CurrencyMode,
+} from './format';
 
 export interface BackupPayload {
   app: 'hesabyar';
@@ -39,6 +45,9 @@ type LegacyTransaction = {
   accountId?: string;
   toAccountId?: string;
   categoryId?: string;
+  quantity?: number;
+  unit?: string;
+  unitPrice?: number;
   rawSms?: string;
   createdAt?: string;
   updatedAt?: string;
@@ -106,9 +115,19 @@ function normalizeTransaction(
   const date = toDateOnly(source.date ?? '');
   const accountId = resolveAccount(source.accountId, accounts);
   const status: TransactionStatus = source.status === 'pending' ? 'pending' : 'completed';
+  const amount = Math.round(Number(source.amount));
+  const quantity = source.quantity && Number(source.quantity) > 0 ? Number(source.quantity) : undefined;
+  const unit = source.unit?.trim() || undefined;
+  const unitPrice =
+    source.unitPrice && Number(source.unitPrice) > 0
+      ? Math.round(Number(source.unitPrice))
+      : quantity
+        ? Math.round(amount / quantity)
+        : undefined;
+
   const common = {
     status,
-    amount: Math.round(Number(source.amount)),
+    amount,
     date,
     rawSms: source.rawSms || undefined,
     createdAt: source.createdAt || new Date().toISOString(),
@@ -134,14 +153,19 @@ function normalizeTransaction(
       },
     ];
   }
-  return [{
-    ...common,
-    id: source.id,
-    type: source.type === 'income' ? 'income' : 'expense',
-    accountId,
-    categoryId: source.categoryId || undefined,
-    description: source.description?.trim() || 'تراکنش بدون شرح',
-  }];
+  return [
+    {
+      ...common,
+      id: source.id,
+      type: source.type === 'income' ? 'income' : 'expense',
+      accountId,
+      categoryId: source.categoryId || undefined,
+      description: source.description?.trim() || 'تراکنش بدون شرح',
+      quantity,
+      unit,
+      unitPrice,
+    },
+  ];
 }
 
 export async function importBackupJson(
@@ -188,7 +212,10 @@ export async function importBackupJson(
         title: item.title,
         normalizedTitle: item.normalizedTitle,
         lastCategoryId: item.lastCategoryId,
+        lastUnit: item.lastUnit,
+        lastQuantity: item.lastQuantity,
         lastAmount: item.lastAmount,
+        lastUnitPrice: item.lastUnitPrice,
         usageCount: item.usageCount,
         lastUsedAt: item.lastUsedAt,
       }))
@@ -246,11 +273,25 @@ function escapeCsvCell(value: string | number | undefined | null): string {
 
 export function exportTransactionsCsv(
   transactions: Transaction[],
-  categories: Category[]
+  categories: Category[],
+  currency: CurrencyMode = 'toman'
 ): void {
   const categoryMap = Object.fromEntries(categories.map((category) => [category.id, category.name]));
   const typeLabel: Record<TransactionType, string> = { expense: 'هزینه', income: 'درآمد' };
-  const headers = ['تاریخ شمسی', 'تاریخ میلادی', 'نوع', 'وضعیت', 'مبلغ (تومان)', 'حساب', 'دسته‌بندی', 'شرح'];
+  const unitLabel = getCurrencyLabel(currency);
+  const headers = [
+    'تاریخ شمسی',
+    'تاریخ میلادی',
+    'نوع',
+    'وضعیت',
+    `مبلغ (${unitLabel})`,
+    'حساب',
+    'دسته‌بندی',
+    'شرح',
+    'مقدار',
+    'واحد',
+    `قیمت واحد (${unitLabel})`,
+  ];
   const rows = [...transactions]
     .sort((a, b) => b.date.localeCompare(a.date))
     .map((transaction) => [
@@ -258,10 +299,13 @@ export function exportTransactionsCsv(
       transaction.date,
       typeLabel[transaction.type],
       transaction.status === 'pending' ? 'معلق' : 'تکمیل‌شده',
-      transaction.amount,
+      toDisplayAmount(transaction.amount, currency),
       transaction.accountId === 'current' ? 'جاری' : 'پس‌انداز',
       transaction.categoryId ? categoryMap[transaction.categoryId] ?? '' : '',
       transaction.description,
+      transaction.quantity ?? '',
+      transaction.unit ?? '',
+      transaction.unitPrice ? toDisplayAmount(transaction.unitPrice, currency) : '',
     ]);
   const csvContent =
     '\uFEFF' + [headers, ...rows].map((row) => row.map(escapeCsvCell).join(',')).join('\r\n');
