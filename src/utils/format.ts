@@ -1,4 +1,28 @@
+export type CurrencyMode = 'toman' | 'rial';
+
+export const CURRENCY_STORAGE_KEY = 'hesabyar_default_currency';
+
 const PERSIAN_DIGITS = ['۰', '۱', '۲', '۳', '۴', '۵', '۶', '۷', '۸', '۹'];
+
+export function getStoredCurrency(): CurrencyMode {
+  return localStorage.getItem(CURRENCY_STORAGE_KEY) === 'rial' ? 'rial' : 'toman';
+}
+
+export function setStoredCurrency(mode: CurrencyMode): void {
+  localStorage.setItem(CURRENCY_STORAGE_KEY, mode);
+}
+
+export function getCurrencyLabel(currency: CurrencyMode): string {
+  return currency === 'rial' ? 'ریال' : 'تومان';
+}
+
+export function toDisplayAmount(amountToman: number, currency: CurrencyMode): number {
+  return currency === 'rial' ? Math.round(amountToman * 10) : Math.round(amountToman);
+}
+
+export function fromInputAmount(rawValue: number, currency: CurrencyMode): number {
+  return currency === 'rial' ? rialToToman(rawValue) : Math.round(rawValue);
+}
 
 export function toPersianDigits(input: string | number): string {
   return String(input).replace(/\d/g, (d) => PERSIAN_DIGITS[Number(d)]);
@@ -104,13 +128,35 @@ export function numberToPersianWords(value: number): string {
 }
 
 export function formatNumber(value: number): string {
-  const formatted = new Intl.NumberFormat('fa-IR').format(Math.round(value));
-  return formatted;
+  return new Intl.NumberFormat('fa-IR').format(Math.round(value));
 }
 
 export function formatToman(value: number): string {
   const sign = value < 0 ? '−' : '';
   return `${sign}${formatNumber(Math.abs(value))} تومان`;
+}
+
+export function formatMoney(amountToman: number, currency: CurrencyMode = 'toman'): string {
+  const display = toDisplayAmount(amountToman, currency);
+  const sign = display < 0 ? '−' : '';
+  return `${sign}${formatNumber(Math.abs(display))} ${getCurrencyLabel(currency)}`;
+}
+
+export function formatCompactNumber(value: number): string {
+  const abs = Math.abs(value);
+  const sign = value < 0 ? '−' : '';
+  const fmt = (n: number) => {
+    const rounded = Math.round(n * 10) / 10;
+    return toPersianDigits(Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1));
+  };
+  if (abs >= 1_000_000_000) return `${sign}${fmt(abs / 1_000_000_000)} م‌د`;
+  if (abs >= 1_000_000) return `${sign}${fmt(abs / 1_000_000)} م`;
+  if (abs >= 1_000) return `${sign}${fmt(abs / 1_000)} هـ`;
+  return `${sign}${formatNumber(abs)}`;
+}
+
+export function formatCompactMoney(amountToman: number, currency: CurrencyMode = 'toman'): string {
+  return formatCompactNumber(toDisplayAmount(amountToman, currency));
 }
 
 export function toDateOnly(value: string | Date): string {
@@ -184,7 +230,6 @@ export function getCurrentJalaliMonthRange(): { start: string; end: string; labe
     month: 'long',
   }).format(now);
 
-  // تقریب دقیق شروع و پایان ماه جاری شمسی با پیدا کردن تغییر ماه
   const getMonthKey = (d: Date) =>
     new Intl.DateTimeFormat('en-US-u-ca-persian', { year: 'numeric', month: 'numeric' }).format(d);
 
@@ -203,8 +248,8 @@ export function getCurrentJalaliMonthRange(): { start: string; end: string; labe
   }
 
   return {
-    start: start.toISOString(),
-    end: end.toISOString(),
+    start: getLocalDateKey(start),
+    end: getLocalDateKey(end),
     label,
   };
 }

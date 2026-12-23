@@ -6,16 +6,18 @@ import {
   exportTransactionsCsv,
   importBackupJson,
 } from '../utils/backup';
-import { toPersianDigits } from '../utils/format';
+import { toPersianDigits, type CurrencyMode } from '../utils/format';
 
 interface BackupSectionProps {
   categories: Category[];
   transactions: Transaction[];
+  currency: CurrencyMode;
 }
 
 export default function BackupSection({
   categories,
   transactions,
+  currency,
 }: BackupSectionProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [restoreMode, setRestoreMode] = useState<'merge' | 'replace'>('merge');
@@ -27,7 +29,7 @@ export default function BackupSection({
   };
 
   const handleExportCsv = () => {
-    exportTransactionsCsv(transactions, categories);
+    exportTransactionsCsv(transactions, categories, currency);
     setMessage({
       type: 'success',
       text: 'فایل اکسل تراکنش‌ها (CSV با پشتیبانی فارسی) دانلود شد.',
@@ -60,7 +62,7 @@ export default function BackupSection({
     } catch (err) {
       setMessage({
         type: 'error',
-        text: err instanceof Error ? err.message : 'خطا در خواندن فایل پشتیبان.',
+        text: err instanceof Error ? err.message : 'خطا در بازیابی فایل پشتیبان.',
       });
     } finally {
       if (fileInputRef.current) fileInputRef.current.value = '';
@@ -68,7 +70,7 @@ export default function BackupSection({
   };
 
   return (
-    <section className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs space-y-4">
+    <section className="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs space-y-4">
       <div className="flex items-start gap-3">
         <span className="w-9 h-9 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center shrink-0">
           <ShieldCheck className="w-5 h-5" />
@@ -107,10 +109,10 @@ export default function BackupSection({
         <button
           type="button"
           onClick={handleExportCsv}
-          className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-medium cursor-pointer"
+          className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-medium cursor-pointer"
         >
           <FileSpreadsheet className="w-4 h-4" />
-          <span>خروجی اکسل تراکنش‌ها (CSV)</span>
+          <span>خروجی اکسل (CSV)</span>
         </button>
       </div>
 

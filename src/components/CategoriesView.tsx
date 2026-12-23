@@ -2,11 +2,20 @@ import { useState } from 'react';
 import { Check, Pencil, Plus, Tag, Trash2, X } from 'lucide-react';
 import type { Category, CategoryType } from '../types/finance';
 import { createCategory, deleteCategory, updateCategory } from '../db/database';
-import { formatAmountInput, formatToman, parseNumericInput } from '../utils/format';
+import {
+  formatAmountInput,
+  formatMoney,
+  fromInputAmount,
+  getCurrencyLabel,
+  parseNumericInput,
+  toDisplayAmount,
+  type CurrencyMode,
+} from '../utils/format';
 
 interface CategoriesViewProps {
   categories: Category[];
   privacyMode: boolean;
+  currency: CurrencyMode;
 }
 
 const CATEGORY_COLORS = [
@@ -21,23 +30,22 @@ const CATEGORY_COLORS = [
   '#64748b',
 ];
 
-export default function CategoriesView({ categories, privacyMode }: CategoriesViewProps) {
+export default function CategoriesView({ categories, privacyMode, currency }: CategoriesViewProps) {
   const [filterType, setFilterType] = useState<CategoryType>('expense');
   const [name, setName] = useState('');
   const [budget, setBudget] = useState('');
   const [color, setColor] = useState(CATEGORY_COLORS[0]);
 
-  // حالت ویرایش کامل دسته‌بندی (نام، رنگ، بودجه)
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editName, setEditName] = useState('');
   const [editColor, setEditColor] = useState(CATEGORY_COLORS[0]);
   const [editBudget, setEditBudget] = useState('');
 
-  // تاییدیه حذف
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
 
   const filtered = categories.filter((c) => c.type === filterType);
+  const currencyLabel = getCurrencyLabel(currency);
 
   const showFeedback = (msg: string) => {
     setFeedback(msg);
@@ -47,7 +55,7 @@ export default function CategoriesView({ categories, privacyMode }: CategoriesVi
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim()) return;
-    const parsedBudget = parseNumericInput(budget);
+    const parsedBudget = fromInputAmount(parseNumericInput(budget), currency);
     await createCategory({
       name: name.trim(),
       type: filterType,
@@ -64,7 +72,9 @@ export default function CategoriesView({ categories, privacyMode }: CategoriesVi
     setEditingId(cat.id);
     setEditName(cat.name);
     setEditColor(cat.color);
-    setEditBudget(cat.monthlyBudget ? formatAmountInput(String(cat.monthlyBudget)) : '');
+    setEditBudget(
+      cat.monthlyBudget ? formatAmountInput(String(toDisplayAmount(cat.monthlyBudget, currency))) : ''
+    );
   };
 
   const cancelEdit = () => {
@@ -75,7 +85,7 @@ export default function CategoriesView({ categories, privacyMode }: CategoriesVi
 
   const handleSaveEdit = async (cat: Category) => {
     if (!editName.trim()) return;
-    const parsedBudget = parseNumericInput(editBudget);
+    const parsedBudget = fromInputAmount(parseNumericInput(editBudget), currency);
     await updateCategory(cat.id, {
       name: editName.trim(),
       color: editColor,
@@ -93,7 +103,7 @@ export default function CategoriesView({ categories, privacyMode }: CategoriesVi
   };
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h3 className="font-bold text-base text-slate-800">دسته‌بندی‌ها و بودجه ماهانه</h3>
@@ -138,7 +148,6 @@ export default function CategoriesView({ categories, privacyMode }: CategoriesVi
         </div>
       )}
 
-      {/* فرم افزودن دسته‌بندی جدید */}
       <form
         onSubmit={handleCreate}
         className="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs space-y-3"
@@ -161,7 +170,7 @@ export default function CategoriesView({ categories, privacyMode }: CategoriesVi
           {filterType === 'expense' && (
             <div className="sm:w-52">
               <label className="block text-xs font-medium text-slate-700 mb-1">
-                سقف بودجه ماهانه (تومان)
+                سقف بودجه ماهانه ({currencyLabel})
               </label>
               <input
                 type="text"
@@ -202,14 +211,13 @@ export default function CategoriesView({ categories, privacyMode }: CategoriesVi
         </div>
       </form>
 
-      {/* لیست دسته‌بندی‌ها */}
       <div className="bg-white rounded-2xl border border-slate-200 divide-y divide-slate-100 shadow-xs">
         {filtered.map((cat) => {
           const isEditing = editingId === cat.id;
           const isConfirmingDelete = confirmDeleteId === cat.id;
 
           return (
-            <div key={cat.id} className="p-3.5 space-y-3">
+            <div key={cat.id} className="p-3 space-y-2.5">
               {isEditing ? (
                 <div className="space-y-3 bg-slate-50/80 rounded-xl p-3">
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -228,7 +236,7 @@ export default function CategoriesView({ categories, privacyMode }: CategoriesVi
                     {cat.type === 'expense' && (
                       <div>
                         <label className="block text-[11px] font-medium text-slate-600 mb-1">
-                          سقف بودجه ماهانه (تومان)
+                          سقف بودجه ماهانه ({currencyLabel})
                         </label>
                         <input
                           type="text"
@@ -282,36 +290,38 @@ export default function CategoriesView({ categories, privacyMode }: CategoriesVi
                   </div>
                 </div>
               ) : (
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div className="flex items-center gap-3">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2.5 min-w-0">
                     <span
-                      className="w-8 h-8 rounded-xl flex items-center justify-center text-white shrink-0"
+                      className="w-7 h-7 rounded-lg flex items-center justify-center text-white shrink-0"
                       style={{ backgroundColor: cat.color }}
                     >
-                      <Tag className="w-4 h-4" />
+                      <Tag className="w-3.5 h-3.5" />
                     </span>
-                    <div>
-                      <span className="font-medium text-sm text-slate-800">{cat.name}</span>
+                    <div className="min-w-0">
+                      <span className="font-medium text-sm text-slate-800 block truncate">
+                        {cat.name}
+                      </span>
                       {cat.type === 'expense' && cat.monthlyBudget && (
                         <p
                           className={`text-[11px] text-slate-500 ${
                             privacyMode ? 'blur-sm select-none' : ''
                           }`}
                         >
-                          سقف ماهانه: {formatToman(cat.monthlyBudget)}
+                          سقف ماهانه: {formatMoney(cat.monthlyBudget, currency)}
                         </p>
                       )}
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex items-center gap-1 shrink-0">
                     {cat.type === 'expense' && !cat.monthlyBudget && (
                       <button
                         type="button"
                         onClick={() => startEdit(cat)}
-                        className="text-xs px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-600 cursor-pointer"
+                        className="text-xs px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-600 cursor-pointer"
                       >
-                        تعیین بودجه
+                        بودجه
                       </button>
                     )}
 
