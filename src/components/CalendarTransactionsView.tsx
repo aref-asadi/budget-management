@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight, Pencil, Plus, Trash2 } from 'lucide-react';
 import { createTransaction, deleteTransaction, searchItemHistory } from '../db/database';
 import type {
@@ -56,6 +56,7 @@ export default function CalendarTransactionsView({
   const [showSuggestions, setShowSuggestions] = useState(false);
   const [error, setError] = useState('');
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const descriptionInputRef = useRef<HTMLInputElement | null>(null);
 
   const todayKey = getLocalDateKey(new Date());
   const selectedKey = getLocalDateKey(selectedDate);
@@ -125,6 +126,7 @@ export default function CalendarTransactionsView({
     setDescription('');
     setAmount('');
     setShowSuggestions(false);
+    descriptionInputRef.current?.focus();
   };
 
   return (
@@ -243,7 +245,7 @@ export default function CalendarTransactionsView({
           </label>
           <label className="relative text-sm font-bold text-slate-800">
             شرح
-            <input value={description} onFocus={() => setShowSuggestions(true)} onBlur={() => setTimeout(() => setShowSuggestions(false), 150)} onChange={(event) => { setDescription(event.target.value); setShowSuggestions(true); }} className="mt-1 min-h-11 w-full rounded-lg border border-slate-300 bg-white px-3" placeholder="شرح کوتاه" />
+            <input ref={descriptionInputRef} value={description} onFocus={() => setShowSuggestions(true)} onBlur={() => setTimeout(() => setShowSuggestions(false), 150)} onChange={(event) => { setDescription(event.target.value); setShowSuggestions(true); }} className="mt-1 min-h-11 w-full rounded-lg border border-slate-300 bg-white px-3" placeholder="شرح کوتاه" />
             {showSuggestions && suggestions.length > 0 && (
               <div className="absolute inset-x-0 top-full z-20 mt-1 rounded-xl border bg-white shadow-lg">
                 {suggestions.map((item) => <button key={item.id} type="button" onMouseDown={() => { setDescription(item.title); if (item.lastCategoryId) setCategoryId(item.lastCategoryId); }} className="min-h-11 w-full px-3 text-right text-sm hover:bg-emerald-50 cursor-pointer">{item.title}</button>)}

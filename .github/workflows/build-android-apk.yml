@@ -69,6 +69,8 @@ jobs:
       - name: Build signed release APK
         if: steps.keystore.outputs.configured == 'true'
         working-directory: android
+        env:
+          ANDROID_KEYSTORE_PATH: ${{ github.workspace }}/android/hesabyar-release.keystore
         run: |
           chmod +x gradlew
           ./gradlew assembleRelease

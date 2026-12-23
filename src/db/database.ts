@@ -346,10 +346,11 @@ export async function updateTransaction(
 ): Promise<void> {
   const existing = await db.transactions.get(id);
   if (!existing) return;
+  const { date, description, ...otherChanges } = changes;
   const updated = {
-    ...changes,
-    date: changes.date === undefined ? undefined : toDateOnly(changes.date),
-    description: changes.description?.trim(),
+    ...otherChanges,
+    ...(date === undefined ? {} : { date: toDateOnly(date) }),
+    ...(description === undefined ? {} : { description: description.trim() }),
     updatedAt: new Date().toISOString(),
   };
   await db.transactions.update(id, updated);

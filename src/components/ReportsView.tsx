@@ -276,7 +276,7 @@ export default function ReportsView({
             {typeFilter === 'income' ? 'درآمد بر اساس دسته‌بندی' : 'هزینه بر اساس دسته‌بندی'}
           </h3>
           {categoryTotals.length === 0 ? (
-            <p className="py-8 text-center text-base text-slate-600">هزینه‌ای برای نمایش نیست.</p>
+            <p className="py-8 text-center text-base text-slate-600">موردی برای نمایش نیست.</p>
           ) : (
             <div className="h-60" dir="ltr">
               <ResponsiveContainer width="100%" height="100%">
@@ -284,7 +284,7 @@ export default function ReportsView({
                   <CartesianGrid strokeDasharray="3 3" />
                   <XAxis type="number" tickFormatter={(value) => formatNumber(Number(value))} />
                   <YAxis type="category" dataKey="label" width={110} tick={{ fontSize: 12 }} />
-                  <Tooltip formatter={(value) => formatToman(Number(value ?? 0))} />
+                  <Tooltip formatter={(value) => privacyMode ? '•••' : formatToman(Number(value ?? 0))} />
                   <Bar
                     dataKey="amount"
                     fill={typeFilter === 'income' ? '#047857' : '#be123c'}
@@ -301,7 +301,10 @@ export default function ReportsView({
           {categoryTotals.length > 0 && (
             <div className="flex flex-wrap gap-2">
               {categoryTotals.slice(0, 8).map((item) => (
-                <button key={item.id} type="button" onClick={() => setCategoryFilter(item.id)} className="min-h-11 rounded-xl border border-slate-300 px-3 text-sm text-slate-800 cursor-pointer">{item.label}: {formatToman(item.amount)}</button>
+                <button key={item.id} type="button" onClick={() => setCategoryFilter(item.id)} className="min-h-11 rounded-xl border border-slate-300 px-3 text-sm text-slate-800 cursor-pointer">
+                  {item.label}:{' '}
+                  <span className={privacyMode ? 'blur-sm' : ''}>{formatToman(item.amount)}</span>
+                </button>
               ))}
             </div>
           )}
@@ -319,7 +322,7 @@ export default function ReportsView({
                 <CartesianGrid strokeDasharray="3 3" />
                 <XAxis dataKey="period" tick={{ fontSize: 12 }} />
                 <YAxis tickFormatter={(value) => formatNumber(Number(value))} />
-                <Tooltip formatter={(value, name) => [formatToman(Number(value ?? 0)), name === 'income' ? 'درآمد' : 'هزینه']} />
+                <Tooltip formatter={(value, name) => [privacyMode ? '•••' : formatToman(Number(value ?? 0)), name === 'income' ? 'درآمد' : 'هزینه']} />
                 <Bar dataKey="income" name="income" fill="#047857" />
                 <Bar dataKey="expense" name="expense" fill="#be123c" />
               </BarChart>
